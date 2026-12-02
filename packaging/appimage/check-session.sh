@@ -53,11 +53,32 @@ for i in $(seq 1 75); do
         # ksni can export the item on a unique bus name when no watcher is present.
         for peer in $(busctl --user --no-pager --no-legend list | awk '$1 ~ /^:/ && $3 == "yoin" {print $1}'); do
             if busctl --user --no-pager tree "$peer" 2>/dev/null | grep -q /StatusNotifierItem; then
-                echo "AppImage opened a native $backend window and exported its tray item"
                 if [ "$backend" = x11 ] && [ -n "${YOIN_SCREENSHOT:-}" ]; then
                     window=$(xwininfo -root -tree | awk '/".*yoin.*"/ {print $1; exit}')
-                    import -window "$window" "$YOIN_SCREENSHOT"
+                    sleep 0.5
+                    geometry=$(xwininfo -id "$window" | awk '
+                        /Absolute upper-left X:/ {x=$NF}
+                        /Absolute upper-left Y:/ {y=$NF}
+                        /Width:/ {w=$NF}
+                        /Height:/ {h=$NF}
+                        END {if (w && h) printf "%dx%d%+d%+d", w, h, x, y; else exit 1}
+                    ')
+                    import -window root -crop "$geometry" +repage "$YOIN_SCREENSHOT"
                 fi
+                busctl --user call "$peer" /StatusNotifierItem org.kde.StatusNotifierItem Activate ii 0 0
+                for tick in $(seq 1 50); do
+                    if [ "$backend" = x11 ]; then
+                        xwininfo -root -tree 2>/dev/null | grep -q '"yoin-buttons"' && break
+                    else
+                        grep -q 'xdg_toplevel.*set_title("yoin-buttons")' "$root/app.log" && break
+                    fi
+                    if [ "$tick" -eq 50 ]; then
+                        cat "$root/app.log" >&2
+                        exit 1
+                    fi
+                    sleep 0.2
+                done
+                echo "AppImage opened native $backend settings and tray panel"
                 exit 0
             fi
         done

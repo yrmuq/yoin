@@ -10,7 +10,7 @@ import tempfile
 REF = sys.argv[1]
 MANIFESTS = {
     'Cargo.toml': r'(\[package\]\nname = "yoin"\nversion = ")([^"\n]+)(")',
-    'Cargo.lock': r'(\[\[package\]\nname = "yoin"\nversion = ")([^"\n]+)(")',
+    'Cargo.lock': r'(\[\[package\]\]\nname = "yoin"\nversion = ")([^"\n]+)(")',
 }
 
 
@@ -30,7 +30,10 @@ if conflicts - MANIFESTS.keys():
     sys.exit('Unresolved files: ' + ', '.join(sorted(conflicts)))
 changes = {}
 for path, pattern in MANIFESTS.items():
-    main_version = re.search(pattern, git('show', f'{REF}:{path}'))[2]
+    version = re.search(pattern, git('show', f'{REF}:{path}'))
+    if not version:
+        sys.exit(f'{path} does not contain the yoin version on {REF}')
+    main_version = version[2]
     if path in conflicts:
         with tempfile.TemporaryDirectory() as work:
             stages = [pathlib.Path(work, str(stage)) for stage in (2, 1, 3)]
