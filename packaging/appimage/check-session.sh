@@ -40,12 +40,17 @@ case "$backend" in
         test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" || { cat "$root/display.log"; exit 1; }
         ;;
 esac
+x11_window_is_mapped() {
+    title="$1"
+    window=$(xwininfo -root -tree 2>/dev/null | awk -v title="\"$title\"" 'index($0, title) {print $1; exit}')
+    [ -n "$window" ] && xwininfo -id "$window" 2>/dev/null | grep -q 'Map State: IsViewable'
+}
 "$image" >"$root/app.log" 2>&1 &
 app=$!
 for i in $(seq 1 75); do
     kill -0 "$app" 2>/dev/null || break
     if [ "$backend" = x11 ]; then
-        ready=$(xwininfo -root -tree 2>/dev/null | grep -c '".*yoin.*"' || true)
+        if x11_window_is_mapped yoin; then ready=1; else ready=0; fi
     else
         ready=$(grep -c 'wl_surface.*attach(wl_buffer' "$root/app.log" || true)
     fi
@@ -53,22 +58,10 @@ for i in $(seq 1 75); do
         # ksni can export the item on a unique bus name when no watcher is present.
         for peer in $(busctl --user --no-pager --no-legend list | awk '$1 ~ /^:/ && $3 == "yoin" {print $1}'); do
             if busctl --user --no-pager tree "$peer" 2>/dev/null | grep -q /StatusNotifierItem; then
-                if [ "$backend" = x11 ] && [ -n "${YOIN_SCREENSHOT:-}" ]; then
-                    window=$(xwininfo -root -tree | awk '/".*yoin.*"/ {print $1; exit}')
-                    sleep 0.5
-                    geometry=$(xwininfo -id "$window" | awk '
-                        /Absolute upper-left X:/ {x=$NF}
-                        /Absolute upper-left Y:/ {y=$NF}
-                        /Width:/ {w=$NF}
-                        /Height:/ {h=$NF}
-                        END {if (w && h) printf "%dx%d%+d%+d", w, h, x, y; else exit 1}
-                    ')
-                    import -window root -crop "$geometry" +repage "$YOIN_SCREENSHOT"
-                fi
                 busctl --user call "$peer" /StatusNotifierItem org.kde.StatusNotifierItem Activate ii 0 0
                 for tick in $(seq 1 50); do
                     if [ "$backend" = x11 ]; then
-                        xwininfo -root -tree 2>/dev/null | grep -q '"yoin-buttons"' && break
+                        x11_window_is_mapped yoin-buttons && break
                     else
                         grep -q 'xdg_toplevel.*set_title("yoin-buttons")' "$root/app.log" && break
                     fi

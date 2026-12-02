@@ -18,6 +18,10 @@
 
 A native KDE tray program for Home Assistant. It keeps a websocket open, shows up to ten buttons, and receives notifications through the `mobile_app` local push channel. The windows are `slint`. There is no browser engine.
 
+<p align="center">
+  <img src="assets/screenshot.webp" alt="screenshot" width="59%">
+</p>
+
 ---
 
 ## Features

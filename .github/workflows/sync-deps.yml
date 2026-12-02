@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     concurrency:
       group: yoin-deps-write
-      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v7
         with:

@@ -7,8 +7,8 @@ on:
 
 permissions: {}
 concurrency:
-  group: yoin-dep-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
+  group: yoin-deps-write
+  queue: max
 
 jobs:
   route:
@@ -76,9 +76,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    concurrency:
-      group: yoin-deps-write
-      cancel-in-progress: false
     env:
       PR_NUMBER: ${{ needs.route.outputs.pr }}
       PR_HEAD: ${{ needs.route.outputs.head }}

@@ -50,7 +50,7 @@ jobs:
           sh packaging/appimage/build.sh test
       - name: Verify native sessions
         if: steps.plan.outputs.needed == 'true'
-        run: YOIN_SCREENSHOT="$RUNNER_TEMP/yoin-screenshot.webp" sh packaging/appimage/check-session.sh
+        run: sh packaging/appimage/check-session.sh
       - name: Build optional Flatpak bundle
         if: steps.plan.outputs.needed == 'true' && inputs.include_flatpak == true
         run: |
@@ -68,12 +68,6 @@ jobs:
             dist/*.flatpak.sha256
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v7
-        if: always() && steps.plan.outputs.needed == 'true'
-        with:
-          name: development-screenshot
-          path: ${{ runner.temp }}/yoin-screenshot.webp
-          if-no-files-found: warn
 
   publish:
     needs: build
@@ -83,7 +77,7 @@ jobs:
       contents: write
     concurrency:
       group: yoin-release-upload
-      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
