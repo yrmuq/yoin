@@ -5,7 +5,7 @@
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
-BUILD="$ROOT/packaging/appimage/build.sh"
+BUILD="${1:-$ROOT/packaging/appimage/build.sh}"
 json="$(curl -fsSL --retry 3 -H "Accept: application/vnd.github+json" -H "User-Agent: yoin-pins" \
     https://api.github.com/repos/AppImage/appimagetool/releases/latest)"
 url="$(printf '%s\n' "$json" | sh "$ROOT/packaging/release/tool.sh" asset-url)"

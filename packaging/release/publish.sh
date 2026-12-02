@@ -7,7 +7,8 @@ set -eu
 
 TAG="${1:?tag}"
 ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
-cd "$ROOT"
+cd "${2:-$ROOT}"
+mode=${3:-publish}
 
 case "$TAG" in
     *-test)
@@ -21,7 +22,6 @@ printf '%s\n' "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || {
     echo "tag ${TAG} is not a version" >&2
     exit 1
 }
-git fetch origin "+refs/tags/${TAG}:refs/tags/${TAG}" 2>/dev/null || true
 git tag -l --format='%(contents)' "$TAG" > notes.md
 if ! grep -q '[^[:space:]]' notes.md; then
     echo "the annotated tag message is the release notes, and it is empty" >&2
@@ -37,18 +37,25 @@ SUM="${IMAGE}.sha256"
 ZSYNC="${IMAGE}.zsync"
 test -s "$IMAGE"
 test -s "$SUM"
-(cd dist && sha256sum --check "$(basename "$SUM")")
-set -- "$IMAGE" "$SUM"
+test -s "$ZSYNC"
+set -- "$IMAGE" "$SUM" "$ZSYNC"
 case "$VER" in
     *.*.0)
-        test -s "$ZSYNC"
-        set -- "$@" "$ZSYNC" --latest
+        update="gh-releases-zsync|yrmuq|yoin|latest|yoin-x86_64.AppImage.zsync"
+        set -- "$@" --latest
         ;;
     *)
-        test ! -e "$ZSYNC"
+        update="zsync|https://yrmuq.github.io/yoin/appimage/v$VER/yoin-x86_64.AppImage.zsync"
         set -- "$@" --prerelease --latest=false
         ;;
 esac
+test "$(sha256sum "$IMAGE" "$ZSYNC" | sed 's@  dist/@  @')" = "$(cat "$SUM")"
+test "$(readelf --string-dump=.upd_info "$IMAGE" | sed -n 's/^ *\[ *0\]  //p')" = "$update"
+header="$(LC_ALL=C sed '/^$/q' "$ZSYNC")"
+printf '%s\n' "$header" | grep -Fx "Filename: $(basename "$IMAGE")"
+printf '%s\n' "$header" | grep -Fx "Length: $(wc -c < "$IMAGE" | tr -d ' ')"
+printf '%s\n' "$header" | grep -Fx "SHA-1: $(sha1sum "$IMAGE" | cut -d ' ' -f 1)"
+[ "$mode" != verify ] || exit 0
 # Create the release only after the workflow has validated all its assets.
 gh release create "$TAG" "$@" --repo "$GITHUB_REPOSITORY" --verify-tag \
     --title "yoin ${VER}" --notes-file notes.md

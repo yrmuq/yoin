@@ -11,7 +11,7 @@ fn main() -> ExitCode {
     let cmd = args.next().unwrap_or_default();
     match cmd.as_str() {
         "notes" => notes_cmd(&args.next().unwrap_or_default()),
-        "bump" => bump_cmd(&args.next().unwrap_or_default()),
+        "bump" => bump_cmd(&args.next().unwrap_or_default(), &args.next().unwrap_or_else(|| ".".into())),
         "embedded" => embedded_cmd(&args.next().unwrap_or_default(), &args.next().unwrap_or_default()),
         "asset-url" => asset_url_cmd(),
         "prerelease-tags" => prerelease_tags_cmd(),
@@ -33,8 +33,8 @@ fn notes_cmd(kind: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn bump_cmd(version: &str) -> ExitCode {
-    match bump_version(Path::new("."), version) {
+fn bump_cmd(version: &str, root: &str) -> ExitCode {
+    match bump_version(Path::new(root), version) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{message}");

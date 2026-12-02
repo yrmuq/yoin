@@ -5,10 +5,10 @@
 # only after the AppImage build succeeds. Old tags stay, so the number climbs.
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
-cd "$ROOT"
+tools="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+cd "${1:-$tools/../..}"
 
-git fetch origin --tags --force
+git fetch origin --tags
 file_ver="$(sed -n 's/^version = "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)"/\1/p' Cargo.toml | head -n 1)"
 major="$(printf '%s\n' "$file_ver" | awk -F. '{ print $1 }')"
 minor="$(printf '%s\n' "$file_ver" | awk -F. '{ print $2 }')"
@@ -29,9 +29,9 @@ if git rev-parse -q --verify "refs/tags/v${new}" >/dev/null; then
     exit 1
 fi
 
-git diff origin/main -- Cargo.lock .github packaging/appimage/build.sh \
-    | sh packaging/release/tool.sh notes deps > notes.md
-sh packaging/release/tool.sh bump "$new"
+git diff origin/main -- Cargo.lock packaging/tools/Cargo.lock .github packaging/appimage/build.sh packaging/security/scan.sh \
+    | sh "$tools/tool.sh" notes deps > notes.md
+sh "$tools/tool.sh" bump "$new" "$(pwd)"
 export GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-github-actions[bot]}"
 export GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
 export GIT_COMMITTER_NAME="${GIT_COMMITTER_NAME:-$GIT_AUTHOR_NAME}"

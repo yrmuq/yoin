@@ -10,13 +10,17 @@ on:
         description: Include an x86_64 Flatpak test bundle
         type: boolean
         default: false
+      release_scan:
+        description: Run a fresh Trivy gate on this dev commit before a stable release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/dev'
+    if: github.ref == 'refs/heads/dev' && inputs.release_scan != true
     runs-on: ubuntu-24.04
     concurrency:
       group: yoin-dev-build-${{ inputs.include_flatpak && 'appimage-flatpak' || 'appimage' }}
@@ -24,7 +28,7 @@ jobs:
     outputs:
       needed: ${{ steps.plan.outputs.needed }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Check whether this draft is already current
@@ -35,7 +39,7 @@ jobs:
         run: |
           set -eu
           current=$(gh release view dev --json isDraft,targetCommitish,assets --jq \
-            'select(.isDraft and (.assets | any(.name == "yoin-x86_64.AppImage")) and (.assets | any(.name == "yoin-x86_64.AppImage.sha256")) and (.assets | all(.name != "yoin-x86_64.AppImage.zsync"))) | .targetCommitish' || true)
+            'select(.isDraft and ([.assets[].name] | sort) == ["yoin-x86_64.AppImage", "yoin-x86_64.AppImage.sha256"]) | .targetCommitish' || true)
           needed=true
           if [ "$current" = "$GITHUB_SHA" ] && [ "$INCLUDE_FLATPAK" != true ]; then needed=false; fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
@@ -48,16 +52,13 @@ jobs:
         run: |
           sh packaging/check.sh
           sh packaging/appimage/build.sh test
-      - name: Verify native sessions
-        if: steps.plan.outputs.needed == 'true'
-        run: sh packaging/appimage/check-session.sh
       - name: Build optional Flatpak bundle
         if: steps.plan.outputs.needed == 'true' && inputs.include_flatpak == true
         run: |
           sudo apt-get install -y flatpak flatpak-builder
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           sh packaging/flatpak/build-test.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: steps.plan.outputs.needed == 'true'
         with:
           name: development-packages
@@ -69,9 +70,16 @@ jobs:
           if-no-files-found: error
 
 
-  publish:
+  verify:
     needs: build
     if: needs.build.outputs.needed == 'true'
+    uses: ./.github/workflows/check-appimage.yml
+    with:
+      artifact: development-packages
+
+  publish:
+    needs: [build, verify]
+    if: needs.build.outputs.needed == 'true' && needs.verify.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -79,8 +87,10 @@ jobs:
       group: yoin-release-upload
       queue: max
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: development-packages
           path: dist
@@ -88,3 +98,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: sh packaging/release/dev-draft.sh
+
+  release-scan:
+    if: github.ref == 'refs/heads/dev' && inputs.release_scan == true
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Scan the exact development commit
+        run: |
+          sh packaging/security/scan.sh . "$GITHUB_SHA" "$RUNNER_TEMP/scan"
+          python3 packaging/security/release-gate.py "$RUNNER_TEMP/scan/report.json" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: trivy-release-gate
+          path: ${{ runner.temp }}/scan
+          if-no-files-found: ignore

@@ -5,7 +5,7 @@
 set -eu
 
 channel="${1:-test}"
-case "$channel" in stable|test) ;; *) echo "Unknown AppImage channel: $channel" >&2; exit 2 ;; esac
+case "$channel" in stable|prerelease|test) ;; *) echo "Unknown AppImage channel: $channel" >&2; exit 2 ;; esac
 
 ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
 PACK="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
@@ -107,8 +107,16 @@ OUT="$DIST/yoin-x86_64.AppImage"
 SUM="$OUT.sha256"
 rm -f "$OUT" "$OUT.zsync" "$SUM"
 cd "$DIST"
-if [ "$channel" = stable ]; then
-    UPDATE="gh-releases-zsync|yrmuq|yoin|latest|yoin-x86_64.AppImage.zsync"
+case "$channel" in
+    stable) UPDATE="gh-releases-zsync|yrmuq|yoin|latest|yoin-x86_64.AppImage.zsync" ;;
+    prerelease)
+        version=$(sed -n 's/^version = "\([0-9][0-9]*\.[0-9][0-9]*\.[1-9][0-9]*\)"$/\1/p' "$ROOT/Cargo.toml")
+        test -n "$version"
+        UPDATE="zsync|https://yrmuq.github.io/yoin/appimage/v$version/yoin-x86_64.AppImage.zsync"
+        ;;
+    test) UPDATE= ;;
+esac
+if [ -n "$UPDATE" ]; then
     ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" -u "$UPDATE" "$APPDIR" "$OUT"
     sh "$ROOT/packaging/release/tool.sh" embedded "$OUT" "$UPDATE"
     test -s "$OUT.zsync"
@@ -122,8 +130,8 @@ if [ "$channel" = stable ]; then
 else
     ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" "$APPDIR" "$OUT"
     test ! -e "$OUT.zsync"
-    if LC_ALL=C grep -aFq 'gh-releases-zsync|' "$OUT"; then
-        echo "Test AppImage contains a stable update target" >&2
+    if LC_ALL=C grep -aFq 'zsync|' "$OUT"; then
+        echo "Test AppImage contains an update target" >&2
         exit 1
     fi
     sha256sum "$(basename "$OUT")" > "$SUM"

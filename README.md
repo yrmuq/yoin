@@ -79,7 +79,9 @@ Stable releases are `X.Y.0`. A version `X.Y.Z` with `Z` greater than 0 is an aut
 
 Download the latest stable `.AppImage` from the [latest release](https://github.com/yrmuq/yoin/releases/latest). Other builds are on the [releases page](https://github.com/yrmuq/yoin/releases).
 
-Use [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install, integrate and update the stable AppImage. Stable builds embed update metadata. The companion `.zsync` enables delta updates. Import only the `.AppImage`. Development and dependency test packages are standalone downloads.
+Use [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate the AppImage and check for updates. Import only the `.AppImage`. Release AppImages point to a companion `.zsync` file with the download and checksum information.
+
+Stable installations follow newer stable releases. Prereleases built with the update index follow the highest newer published version for their architecture, including stable releases. After updating to stable, subsequent checks follow stable releases. Development drafts and test packages are standalone downloads.
 
 ### Flatpak
 

@@ -14,20 +14,26 @@ jobs:
   appimage:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: ./.github/actions/build-setup
         with:
           cache-scope: appimage
       - run: sh packaging/check.sh
       - run: sh packaging/appimage/build.sh test
-      - run: sh packaging/appimage/check-session.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: appimage-test
           path: |
             dist/yoin-x86_64.AppImage
             dist/yoin-x86_64.AppImage.sha256
           if-no-files-found: error
+
+  verify:
+    needs: appimage
+    uses: ./.github/workflows/check-appimage.yml
+    with:
+      artifact: appimage-test

@@ -63,7 +63,7 @@ pub async fn create<T: ComponentHandle>(class: &'static str, create: impl FnOnce
     let _class = ClassGuard;
     let component = create()?;
     if let Err(error) = component.window().winit_window().await {
-        eprintln!("yoin: window: {error}");
+        eprintln!("[YOIN-E004] Could not obtain the native window after creation: {error}");
     }
     Some(component)
 }
@@ -139,12 +139,12 @@ impl Visibility {
                         true
                     },
                     Err(error) => {
-                        eprintln!("yoin: window: {error}");
+                        eprintln!("[YOIN-E005] Could not obtain the native window after showing: {error}");
                         false
                     }
                 },
                 Err(error) => {
-                    eprintln!("yoin: window: {error}");
+                    eprintln!("[YOIN-E006] Could not show the window: {error}");
                     false
                 }
             };
