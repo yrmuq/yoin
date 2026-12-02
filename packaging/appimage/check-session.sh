@@ -27,10 +27,15 @@ case "$backend" in
     x11)
         Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp 3>"$root/display" >"$root/display.log" 2>&1 &
         display_server=$!
-        for i in $(seq 1 60); do test ! -s "$root/display" || break; sleep 0.2; done
+        for i in $(seq 1 60); do
+            test ! -s "$root/display" || break
+            kill -0 "$display_server" 2>/dev/null || break
+            sleep 0.2
+        done
+        test -s "$root/display" || { cat "$root/display.log" >&2; exit 1; }
         DISPLAY=":$(cat "$root/display")"
         export DISPLAY
-        xdpyinfo >/dev/null
+        xdpyinfo >/dev/null || { cat "$root/display.log" >&2; exit 1; }
         ;;
     wayland)
         export WAYLAND_DISPLAY=yoin-test WAYLAND_DEBUG=client

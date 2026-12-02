@@ -26,6 +26,6 @@ jobs:
           set -eu
           (cd dist && sha256sum --strict --check yoin-x86_64.AppImage.sha256)
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends weston xvfb x11-utils dbus-daemon libgl1-mesa-dri
+          sudo apt-get install -y --no-install-recommends weston xvfb xfonts-base x11-utils dbus-daemon libgl1-mesa-dri
           chmod +x dist/yoin-x86_64.AppImage
           sh packaging/appimage/check-session.sh
