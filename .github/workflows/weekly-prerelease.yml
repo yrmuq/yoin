@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Weekly dependency prerelease
+on:
+  schedule:
+    - cron: "0 17 * * 5"
+
+permissions: {}
+concurrency:
+  group: yoin-weekly-prerelease
+  queue: max
+
+env:
+  GIT_AUTHOR_NAME: github-actions[bot]
+  GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+  GIT_COMMITTER_NAME: github-actions[bot]
+  GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+
+jobs:
+  allocate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      source: ${{ steps.plan.outputs.source }}
+      previous: ${{ steps.plan.outputs.previous }}
+      version: ${{ steps.plan.outputs.version }}
+      cutoff: ${{ steps.plan.outputs.cutoff }}
+      published: ${{ steps.plan.outputs.published }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Save the exact Friday cutoff and allocate its version once
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          python3 packaging/release/weekly-plan.py
+
+  build:
+    needs: allocate
+    if: needs.allocate.outputs.source != '' && needs.allocate.outputs.published == 'false'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      tree: ${{ steps.build.outputs.tree }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Open the reserved source
+        env:
+          SOURCE: ${{ needs.allocate.outputs.source }}
+        run: |
+          git fetch origin "$SOURCE"
+          git worktree add --detach candidate "$SOURCE"
+          test "$(git -C candidate rev-parse HEAD)" = "$SOURCE"
+      - uses: ./.github/actions/build-setup
+        with:
+          directory: candidate
+          cache-scope: dependency-prerelease
+      - name: Test and build the weekly prerelease
+        id: build
+        env:
+          VERSION: ${{ needs.allocate.outputs.version }}
+          PREVIOUS: ${{ needs.allocate.outputs.previous }}
+        run: |
+          set -eu
+          sh packaging/release/prerelease.sh candidate "$VERSION" "$PREVIOUS"
+          mkdir -p "$RUNNER_TEMP/plan"
+          cp candidate/notes.md "$RUNNER_TEMP/plan/notes.md"
+          git -C candidate diff --binary -- Cargo.toml Cargo.lock > "$RUNNER_TEMP/plan/version.patch"
+          git -C candidate add -- Cargo.toml Cargo.lock
+          echo "tree=$(git -C candidate write-tree)" >> "$GITHUB_OUTPUT"
+          cd candidate
+          sh packaging/check.sh
+          sh packaging/appimage/build.sh prerelease
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: weekly-appimage
+          path: candidate/dist/yoin-x86_64.AppImage*
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: weekly-plan
+          path: ${{ runner.temp }}/plan
+          if-no-files-found: error
+          overwrite: true
+
+  verify:
+    needs: build
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check-appimage.yml
+    with:
+      artifact: weekly-appimage
+
+  publish:
+    needs: [allocate, build, verify]
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: yoin-release-upload
+      queue: max
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: weekly-plan
+          path: ${{ runner.temp }}/plan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: weekly-appimage
+          path: ${{ runner.temp }}/dist
+      - name: Publish the verified reserved version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ needs.allocate.outputs.source }}
+          VERSION: ${{ needs.allocate.outputs.version }}
+          CUTOFF: ${{ needs.allocate.outputs.cutoff }}
+          VERSIONED_TREE: ${{ needs.build.outputs.tree }}
+        run: sh packaging/release/publish-weekly.sh
+
+  refresh-updates:
+    needs: [allocate, publish]
+    if: always() && (needs.publish.result == 'success' || needs.allocate.outputs.published == 'true')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Refresh the AppImage update channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run appimage-updates.yml --repo "$GITHUB_REPOSITORY" --ref main

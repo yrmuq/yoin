@@ -71,7 +71,7 @@ A notification uses the device name from Settings. `Fedora` is `notify.mobile_ap
 
 ### Release Scheme
 
-Stable releases are `X.Y.0`. A version `X.Y.Z` with `Z` greater than 0 is an automatic dependency-update prerelease. See the [latest stable release](https://github.com/yrmuq/yoin/releases/latest) and [all releases](https://github.com/yrmuq/yoin/releases).
+Stable releases are `X.Y.0`. Versions `X.Y.Z` with `Z` greater than 0 are dependency-update prereleases. The weekly prerelease includes dependency changes available by Friday 20:00 Moscow time (17:00 UTC) and is skipped when there are none. See the [latest stable release](https://github.com/yrmuq/yoin/releases/latest) and [all releases](https://github.com/yrmuq/yoin/releases).
 
 ### AppImage
 

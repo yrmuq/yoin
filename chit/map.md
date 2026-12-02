@@ -24,7 +24,8 @@ Read only the row the task needs.
 - `.github/workflows/appimage.yml` — manual image build. It does not publish a release.
 - `.github/workflows/release.yml` — a merge commit from `dev` into `main` raises Y, publishes `X.Y.0`, and merges that version back into `dev`.
 - `.github/workflows/dev.yml` — every push to `dev` updates the draft. It does not take a version number or create a tag.
-- `.github/workflows/deps.yml`, `.github/workflows/dependency-build.yml` — route Dependabot PRs, then build and scan the exact merged candidate before merging and publishing a prerelease on `deps`.
+- `.github/workflows/deps.yml`, `.github/workflows/dependency-build.yml` — route Dependabot PRs, then test and scan the exact candidate before merging into `deps`.
+- `.github/workflows/weekly-prerelease.yml`, `packaging/release/weekly-plan.py` — reserve the Friday cutoff SHA and version, then test, build and publish the weekly AppImage from that source.
 - `.github/workflows/pins.yml` — appimagetool and Trivy pin PRs into `deps`, Friday 09:00 UTC.
 - `packaging/security/`, `.github/workflows/security.yml` — isolated Trivy scans of both Cargo projects, fix proposals into `deps` and evidence for the fresh release gate in `.github/workflows/dev.yml`.
 - `.github/workflows/sync-deps.yml` — on a push to `main`, updates `deps` from `main` and keeps commits that exist only on `deps`.

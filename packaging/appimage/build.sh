@@ -112,7 +112,7 @@ case "$channel" in
     prerelease)
         version=$(sed -n 's/^version = "\([0-9][0-9]*\.[0-9][0-9]*\.[1-9][0-9]*\)"$/\1/p' "$ROOT/Cargo.toml")
         test -n "$version"
-        UPDATE="zsync|https://yrmuq.github.io/yoin/appimage/v$version/yoin-x86_64.AppImage.zsync"
+        UPDATE="zsync|https://yrmuq.github.io/yoin/appimage/prerelease/yoin-x86_64.AppImage.zsync"
         ;;
     test) UPDATE= ;;
 esac

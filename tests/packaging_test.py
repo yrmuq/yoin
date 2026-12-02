@@ -1,10 +1,13 @@
 import datetime as dt
+import hashlib
+import io
 import json
 from pathlib import Path
 import runpy
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 PACKAGING = Path(__file__).resolve().parents[1] / "packaging"
 sys.path.insert(0, str(PACKAGING / "security"))
@@ -12,27 +15,61 @@ from report import LOCKS, report
 
 index = runpy.run_path(str(PACKAGING / "release" / "appimage-index.py"))
 blockers = runpy.run_path(str(PACKAGING / "security" / "release-gate.py"))["blockers"]
+weekly = runpy.run_path(str(PACKAGING / "release" / "weekly-plan.py"))
 
 
 class PackagingTest(unittest.TestCase):
     def test_selects_highest_published_version_for_the_appimage_architecture(self):
         image, control = index["IMAGE"], index["CONTROL"]
         releases = [
-            {"tag_name": tag, "draft": draft,
+            {"tag_name": tag, "draft": draft, "prerelease": not tag.endswith(".0"),
              "assets": [{"name": name, "state": "uploaded"} for name in assets]}
             for tag, draft, assets in [
                 ("v0.9.9", False, (image, control)),
-                ("v0.10.0", False, (image, control)),
+                ("v0.10.0", False, (image,)),
                 ("v0.1.0", False, (image, control)),
                 ("v2.0.0", True, (image, control)),
                 ("v1.0.0", False, ("yoin-arm64.AppImage", "yoin-arm64.AppImage.zsync")),
             ]
         ]
-        self.assertEqual(max(index["published_pairs"](releases)), (0, 10, 0))
-        control_bytes = f"zsync: 0.6.2\nFilename: {image}\nLength: 4\nSHA-1: {'a' * 40}\nURL: {image}\n\n".encode() + b"\x00\xff"
-        routed = index["redirect_control"](control_bytes, {"size": 4}, "v0.10.0")
-        self.assertIn(f"URL: {index['RELEASES']}/v0.10.0/{image}".encode(), routed)
-        self.assertTrue(routed.endswith(b"\n\n\x00\xff"))
+        self.assertEqual(max(index["published_appimages"](releases)), (0, 10, 0))
+        raw = b"example"
+        winning_image = releases[1]["assets"][0]
+        winning_image.update(size=len(raw), digest="sha256:" + hashlib.sha256(raw).hexdigest())
+        url = f"{index['RELEASES']}/v0.10.0/{image}"
+        header = f"Filename: {image}\nLength: {len(raw)}\nURL: {url}\nSHA-1: {hashlib.sha1(raw).hexdigest()}"
+
+        def fake_zsyncmake(args, cwd, check):
+            self.assertEqual(args, ["zsyncmake", "-u", url, image])
+            self.assertEqual((Path(cwd) / image).read_bytes(), raw)
+            (Path(cwd) / control).write_bytes(header.encode() + b"\n\n\x00\xff")
+
+        with tempfile.TemporaryDirectory() as temp:
+            with patch.object(index["urllib"].request, "urlopen", return_value=io.BytesIO(raw)):
+                with patch.object(index["subprocess"], "run", side_effect=fake_zsyncmake):
+                    index["generate"](releases, Path(temp))
+            self.assertIn(url.encode(), (Path(temp) / "appimage" / "prerelease" / control).read_bytes())
+
+    def test_weekly_cutoff_uses_ref_arrival_time_even_when_run_starts_late(self):
+        first, selected, late = (letter * 40 for letter in "abc")
+        movement = [
+            {"before": before, "after": after, "timestamp": at, "ref": weekly["DEPS"]}
+            for before, after, at in [
+                (selected, late, "2026-12-04T17:00:01Z"),
+                (first, selected, "2026-12-04T17:00:00Z"),
+                ("0" * 40, first, "2026-11-26T14:00:00Z"),
+            ]
+        ]
+        cutoff = weekly["cutoff_at"](dt.datetime.fromisoformat("2026-12-06T09:30:00Z"))
+        self.assertEqual(cutoff.isoformat(), "2026-12-04T17:00:00+00:00")
+        self.assertEqual(weekly["cutoff_tips"](movement, late, cutoff), (selected, first))
+        with self.assertRaisesRegex(ValueError, "out of sync"):
+            weekly["cutoff_tips"](movement[1:], late, cutoff)
+        self.assertEqual(weekly["cutoff_tips"](movement[-1:], first, cutoff), (first, first))
+
+    def test_weekly_version_counts_published_and_reserved_versions(self):
+        allocate = weekly["allocate_version"]
+        self.assertEqual(allocate("0.16.0", ["v0.16.2", "v0.15.99"], ["v0.16.3"], ["0.16.10"]), "0.16.11")
 
     def test_rejects_an_incomplete_or_stale_dependency_scan(self):
         with tempfile.TemporaryDirectory() as temp:

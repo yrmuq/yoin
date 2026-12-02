@@ -26,6 +26,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zsync
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
             python3 packaging/release/appimage-index.py site
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4

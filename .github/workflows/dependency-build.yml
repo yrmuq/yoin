@@ -41,8 +41,6 @@ jobs:
       base: ${{ steps.plan.outputs.base }}
       tree: ${{ steps.plan.outputs.tree }}
       sha: ${{ steps.plan.outputs.sha }}
-      version: ${{ steps.plan.outputs.version }}
-      versioned_tree: ${{ steps.plan.outputs.versioned_tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -82,24 +80,9 @@ jobs:
         with:
           directory: candidate
           cache-scope: dependency-candidate
-      - name: Test and build the planned source
+      - name: Test the planned source
         working-directory: candidate
-        run: |
-          sh packaging/check.sh
-          sh packaging/appimage/build.sh prerelease
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: dependency-packages
-          path: candidate/dist/yoin-x86_64.AppImage*
-          if-no-files-found: error
-
-  verify:
-    needs: build
-    permissions:
-      contents: read
-    uses: ./.github/workflows/check-appimage.yml
-    with:
-      artifact: dependency-packages
+        run: sh packaging/check.sh
 
   scan:
     needs: plan
@@ -130,39 +113,25 @@ jobs:
           path: ${{ runner.temp }}/scan
           if-no-files-found: ignore
 
-  publish:
-    needs: [plan, build, verify, scan]
+  merge:
+    needs: [plan, build, scan]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       pull-requests: write
-      actions: write
-    concurrency:
-      group: yoin-release-upload
-      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: dependency-plan
-          path: ${{ runner.temp }}/plan
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: dependency-packages
-          path: ${{ runner.temp }}/dist
-      - name: Merge the verified source and publish its AppImage
+      - name: Merge the verified dependency update
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.number }}
           PR_HEAD: ${{ inputs.head }}
           CHECKED_BASE: ${{ needs.plan.outputs.base }}
           CHECKED_TREE: ${{ needs.plan.outputs.tree }}
-          VERSIONED_TREE: ${{ needs.plan.outputs.versioned_tree }}
-          VERSION: ${{ needs.plan.outputs.version }}
-        run: sh packaging/release/publish-dependency.sh
+        run: sh packaging/release/merge-dependency.sh
       - name: Verify the original security PR
         if: inputs.original != ''
         env:

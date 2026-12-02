@@ -18,16 +18,9 @@ base=$(git -C "$source" rev-parse HEAD)
 git -C "$source" fetch origin "refs/pull/$PR_NUMBER/head"
 test "$(git -C "$source" rev-parse FETCH_HEAD)" = "$PR_HEAD"
 git -C "$source" merge --no-ff "$PR_HEAD" -m "Merge dependency PR #$PR_NUMBER"
-tree=$(git -C "$source" rev-parse 'HEAD^{tree}')
-version=$(sh packaging/release/prerelease.sh "$source" > "$out/version-log" && tail -n 1 "$out/version-log")
-rm "$out/version-log"
-git -C "$source" diff HEAD^ HEAD --binary > "$out/version.patch"
-cp "$source/notes.md" "$out/notes.md"
 git -C "$source" bundle create "$out/candidate.bundle" HEAD
 {
     echo "base=$base"
-    echo "tree=$tree"
+    echo "tree=$(git -C "$source" rev-parse 'HEAD^{tree}')"
     echo "sha=$(git -C "$source" rev-parse HEAD)"
-    echo "version=$version"
-    echo "versioned_tree=$(git -C "$source" rev-parse 'HEAD^{tree}')"
 } >> "$GITHUB_OUTPUT"
