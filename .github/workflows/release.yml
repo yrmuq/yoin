@@ -36,7 +36,7 @@ jobs:
         run: |
           set -eu
           if ! dev=$(git rev-parse --verify HEAD^2 2>/dev/null); then exit 0; fi
-          git fetch origin dev
+          git fetch origin refs/heads/dev:refs/remotes/origin/dev
           if ! git merge-base --is-ancestor "$dev" origin/dev; then exit 0; fi
           python3 packaging/security/check-release-run.py "$dev"
           echo "release=true" >> "$GITHUB_OUTPUT"
@@ -129,7 +129,7 @@ jobs:
           sh packaging/release/publish.sh "v$VERSION" . verify
           git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
           sh packaging/release/publish.sh "v$VERSION"
-          git fetch origin main dev
+          git fetch origin refs/heads/main:refs/remotes/origin/main refs/heads/dev:refs/remotes/origin/dev
           git checkout -B dev origin/dev
           sh packaging/release/merge-ref.sh origin/main
           git push origin HEAD:refs/heads/dev

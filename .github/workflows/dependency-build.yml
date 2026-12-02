@@ -42,6 +42,7 @@ jobs:
       tree: ${{ steps.plan.outputs.tree }}
       sha: ${{ steps.plan.outputs.sha }}
       version: ${{ steps.plan.outputs.version }}
+      versioned_tree: ${{ steps.plan.outputs.versioned_tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -159,6 +160,7 @@ jobs:
           PR_HEAD: ${{ inputs.head }}
           CHECKED_BASE: ${{ needs.plan.outputs.base }}
           CHECKED_TREE: ${{ needs.plan.outputs.tree }}
+          VERSIONED_TREE: ${{ needs.plan.outputs.versioned_tree }}
           VERSION: ${{ needs.plan.outputs.version }}
         run: sh packaging/release/publish-dependency.sh
       - name: Verify the original security PR

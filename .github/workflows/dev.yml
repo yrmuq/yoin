@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 name: Development build
-run-name: Development ${{ github.sha }} / ${{ inputs.include_flatpak && 'appimage-flatpak' || 'appimage' }}
+run-name: Development ${{ github.sha }} / ${{ inputs.release_scan && 'release-scan' || inputs.include_flatpak && 'appimage-flatpak' || 'appimage' }}
 on:
   push:
     branches: [dev]

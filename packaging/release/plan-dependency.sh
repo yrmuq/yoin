@@ -29,4 +29,5 @@ git -C "$source" bundle create "$out/candidate.bundle" HEAD
     echo "tree=$tree"
     echo "sha=$(git -C "$source" rev-parse HEAD)"
     echo "version=$version"
+    echo "versioned_tree=$(git -C "$source" rev-parse 'HEAD^{tree}')"
 } >> "$GITHUB_OUTPUT"

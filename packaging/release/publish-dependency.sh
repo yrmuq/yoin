@@ -12,6 +12,7 @@ test "$(git -C "$source" rev-parse FETCH_HEAD)" = "$PR_HEAD"
 git -C "$source" merge --no-ff "$PR_HEAD" -m "Verify dependency PR #$PR_NUMBER"
 test "$(git -C "$source" rev-parse 'HEAD^{tree}')" = "$CHECKED_TREE"
 git -C "$source" apply --index "$RUNNER_TEMP/plan/version.patch"
+test "$(git -C "$source" write-tree)" = "$VERSIONED_TREE"
 git -C "$source" commit -m "Version $VERSION."
 version_commit=$(git -C "$source" rev-parse HEAD)
 git -C "$source" tag -a "v$VERSION" -F "$RUNNER_TEMP/plan/notes.md"
@@ -26,6 +27,7 @@ git -C "$source" fetch origin deps
 test "$(git -C "$source" rev-parse 'origin/deps^{tree}')" = "$CHECKED_TREE"
 git -C "$source" switch --detach origin/deps
 git -C "$source" cherry-pick "$version_commit"
+test "$(git -C "$source" rev-parse 'HEAD^{tree}')" = "$VERSIONED_TREE"
 git -C "$source" tag -d "v$VERSION"
 git -C "$source" tag -a "v$VERSION" -F "$RUNNER_TEMP/plan/notes.md"
 git -C "$source" push --atomic origin HEAD:refs/heads/deps "refs/tags/v$VERSION"
