@@ -93,8 +93,8 @@ fn main() {
         .with_winit_window_attributes_hook(windows::window_attributes)
         .select()
     {
-        eprintln!("yoin: graphics: {err}");
-        return;
+        eprintln!("[YOIN-E001] Could not initialize graphics: {err}");
+        std::process::exit(1);
     }
     // Wayland reports this as the window class. Settings stay "yoin" so they
     // remain on the taskbar. The tray windows use yoin-popup-* classes, set before the
@@ -102,10 +102,6 @@ fn main() {
     let _ = slint::set_xdg_app_id("yoin");
     let mut cfg = config::load_config(&config::config_path());
     let folder = i18n::language_dir();
-    if cfg.language.is_empty() {
-        cfg.language = i18n::match_language(&folder, &i18n::system_languages());
-        let _ = config::save_config(&cfg, &config::config_path());
-    }
     if cfg.device_id.is_empty() {
         cfg.device_id = uuid::Uuid::new_v4().simple().to_string();
     }
@@ -113,7 +109,7 @@ fn main() {
         cfg.device_name = config::hostname();
     }
     let catalog = Catalog::load(&folder, &cfg.language);
-    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let rt = tokio::runtime::Runtime::new().expect("[YOIN-E002] Could not start the async runtime");
     let (tray_tx, mut tray_rx) = tokio::sync::mpsc::unbounded_channel();
     let (client_tx, client_rx) = tokio::sync::mpsc::unbounded_channel();
     let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -131,7 +127,7 @@ fn main() {
         let handle = ksni::TrayMethods::assume_sni_available(tray, true)
             .spawn()
             .await
-            .expect("tray");
+            .expect("[YOIN-E003] Could not export the tray item on D-Bus");
         (Arc::new(handle), placer_ok)
     });
     let notes = loaded_notes(cfg.notice_limit);
@@ -215,10 +211,13 @@ fn main() {
         while let Ok(ev) = ev_rx.try_recv() {
             match ev {
                 ClientEv::Status(id) => {
-                    let text = ctx_timer.app.borrow().catalog.tr(id);
+                    let text = ctx_timer.app.borrow().catalog.status(id, &[]);
                     note_status(&ctx_timer, text);
                 }
-                ClientEv::StatusText(text) => note_status(&ctx_timer, text),
+                ClientEv::StatusDetail(id, detail) => {
+                    let text = ctx_timer.app.borrow().catalog.status(id, &[&detail]);
+                    note_status(&ctx_timer, text);
+                }
                 ClientEv::Registered(webhook) => {
                     ctx_timer.app.borrow_mut().cfg.webhook_id = webhook;
                     let _ = config::save_config(&ctx_timer.app.borrow().cfg, &config::config_path());
@@ -421,7 +420,7 @@ fn window_focused(window: &slint::Window) -> bool {
 
 fn fill_connection(app: &App, settings: &Settings) {
     settings.set_connection_state(app.connection as i32);
-    settings.set_connection_status(app.catalog.tr(app.connection).into());
+    settings.set_connection_status(app.catalog.status(app.connection, &[]).into());
 }
 
 fn note_status(ctx: &Ctx, text: String) {
@@ -811,7 +810,7 @@ fn dismiss_popup_if_loose(ctx: &Ctx) {
 fn open_home(ctx: &Ctx) {
     let url = ctx.app.borrow().cfg.url.trim().to_string();
     if url.is_empty() {
-        let text = ctx.app.borrow().catalog.tr(19);
+        let text = ctx.app.borrow().catalog.status(19, &[]);
         note_status(ctx, text);
         return;
     }
@@ -862,7 +861,7 @@ fn toggle_popup(ctx: &Ctx) -> bool {
     });
     if !ctx.app.borrow().placer_ok && !ctx.app.borrow().place_warned {
         ctx.app.borrow_mut().place_warned = true;
-        let text = ctx.app.borrow().catalog.tr(23);
+        let text = ctx.app.borrow().catalog.status(23, &[]);
         note_status(ctx, text);
     }
     true
@@ -938,7 +937,7 @@ fn sync_notices(app: &Rc<RefCell<App>>, shell: &Rc<RefCell<Shell>>) {
     let (rows, notice_h, show_notes) = {
         let app = app.borrow();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-        let language = app.cfg.language.clone();
+        let language = app.catalog.language();
         let rows: Vec<Notice> = app.notes.iter().map(|note| {
             let loaded = if note.image.is_empty() {
                 None
@@ -948,7 +947,7 @@ fn sync_notices(app: &Rc<RefCell<App>>, shell: &Rc<RefCell<Shell>>) {
             Notice {
                 title: note.title.clone().into(),
                 message: note.message.clone().into(),
-                when: notices::ago(note.at, now, &language, &app.catalog).into(),
+                when: notices::ago(note.at, now, language, &app.catalog).into(),
                 has_image: loaded.is_some(),
                 image: loaded.unwrap_or_default(),
                 fade: note.fade,
@@ -1314,7 +1313,7 @@ fn show_release(settings: &Settings, catalog: &Catalog, look: ReleaseLook) {
         ReleaseLook::Failed => {
             settings.set_update_ok(false);
             settings.set_update_has_download(false);
-            settings.set_update_note(catalog.tr(61).into());
+            settings.set_update_note(catalog.status(61, &[]).into());
         }
         ReleaseLook::Latest => {
             settings.set_update_ok(true);
@@ -1487,8 +1486,8 @@ fn fill_text(app: &Rc<RefCell<App>>, settings: &Settings) {
     settings.set_device(app_ref.cfg.device_name.clone().into());
     settings.set_autostart(app_ref.cfg.autostart);
     let names = i18n::languages(&i18n::language_dir());
-    let index = names.iter().position(|n| n == &app_ref.cfg.language).unwrap_or(0) as i32;
-    let language_names: Vec<slint::SharedString> = names.into_iter().map(Into::into).collect();
+    let index = names.iter().position(|n| n == &app_ref.cfg.language).map_or(0, |index| index as i32 + 1);
+    let language_names: Vec<slint::SharedString> = std::iter::once(cat.tr(15)).chain(names).map(Into::into).collect();
     let theme_names = vec![cat.tr(15).into(), cat.tr(16).into(), cat.tr(17).into()];
     let theme_index = match app_ref.cfg.theme.as_str() {
         "light" => 1,
@@ -1701,11 +1700,18 @@ fn wire_settings(ctx: &Ctx, settings: &Settings) {
     let rt_l = ctx.rt.clone();
     settings.on_language(move |index| {
         let names = i18n::languages(&i18n::language_dir());
-        let Some(name) = names.get(index as usize) else { return };
-        if app_l.borrow().cfg.language == *name {
+        let name = match index {
+            0 => "system",
+            index if index > 0 => match names.get(index as usize - 1) {
+                Some(name) => name.as_str(),
+                None => return,
+            },
+            _ => return,
+        };
+        if app_l.borrow().cfg.language == name {
             return;
         }
-        app_l.borrow_mut().cfg.language = name.clone();
+        app_l.borrow_mut().cfg.language = name.to_owned();
         app_l.borrow_mut().catalog = Catalog::load(&i18n::language_dir(), name);
         let _ = config::save_config(&app_l.borrow().cfg, &config::config_path());
         if let Ok(mut view) = view_l.lock() {
@@ -1715,6 +1721,7 @@ fn wire_settings(ctx: &Ctx, settings: &Settings) {
         rt_l.block_on(tray_l.update(|_| ()));
         if let Some(settings) = settings_l.upgrade() {
             fill_text(&app_l, &settings);
+            fill_connection(&app_l.borrow(), &settings);
             fill_rows(&app_l, &settings);
         }
     });
@@ -1902,10 +1909,9 @@ fn wire_settings(ctx: &Ctx, settings: &Settings) {
     let settings_reset = settings.as_weak();
     settings.on_reset_general(move || {
         let Some(settings) = settings_reset.upgrade() else { return };
-        let language = i18n::match_language(&i18n::language_dir(), &i18n::system_languages());
         let dropped = {
             let mut app = ctx_reset.app.borrow_mut();
-            app.cfg.language = language;
+            app.cfg.language = "system".into();
             app.cfg.theme = "system".into();
             app.cfg.layout = "list".into();
             app.cfg.button_size = 40;
@@ -1932,6 +1938,7 @@ fn wire_settings(ctx: &Ctx, settings: &Settings) {
         ctx_reset.rt.block_on(ctx_reset.tray.update(|_| ()));
         apply_metrics(&settings, &ctx_reset.app.borrow().cfg);
         fill_text(&ctx_reset.app, &settings);
+        fill_connection(&ctx_reset.app.borrow(), &settings);
         fill_rows(&ctx_reset.app, &settings);
         paint_theme(&ctx_reset);
         if let Some(_popup) = popup_of(&ctx_reset.shell) {
@@ -1995,7 +2002,7 @@ fn wire_settings(ctx: &Ctx, settings: &Settings) {
         let Some(settings) = settings_autostart.upgrade() else { return };
         if let Err(err) = config::apply_autostart(enabled, &config::autostart_path()) {
             settings.set_autostart(app_autostart.borrow().cfg.autostart);
-            settings.set_status(app_autostart.borrow().catalog.trf(20, &[&err.to_string()]).into());
+            settings.set_status(app_autostart.borrow().catalog.status(20, &[&err.to_string()]).into());
             return;
         }
         app_autostart.borrow_mut().cfg.autostart = enabled;
@@ -2077,7 +2084,7 @@ fn store(app: &Rc<RefCell<App>>, settings: &Settings, tx: &tokio::sync::mpsc::Un
         settings.set_device(cfg.device_name.clone().into());
     }
     if cfg.url.is_empty() || cfg.token.is_empty() {
-        settings.set_status(app.borrow().catalog.tr(19).into());
+        settings.set_status(app.borrow().catalog.status(19, &[]).into());
         return false;
     }
     let changed = cfg.url != app.borrow().cfg.url || cfg.token != app.borrow().cfg.token || cfg.device_name != app.borrow().cfg.device_name;

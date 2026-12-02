@@ -12,17 +12,19 @@ struct Row {
 
 #[derive(Clone, Debug)]
 pub struct Catalog {
+    language: String,
     rows: HashMap<u32, Row>,
 }
 
 impl Catalog {
     pub fn load(folder: &Path, name: &str) -> Self {
-        let base = read_file(&folder.join("English.ini"));
-        let chosen = {
-            let trimmed = name.trim();
-            if trimmed.is_empty() { "English" } else { trimmed }
+        let base = safe_file(folder, "English").map_or_else(HashMap::new, |path| read_file(&path));
+        let chosen = if name.trim().is_empty() || name == "system" {
+            match_language(folder, &system_languages())
+        } else {
+            name.trim().to_owned()
         };
-        let path = safe_file(folder, chosen);
+        let path = safe_file(folder, &chosen);
         let overlay = if let Some(path) = path {
             read_file(&path)
         } else {
@@ -31,11 +33,15 @@ impl Catalog {
         let mut rows = HashMap::new();
         for number in base.keys().chain(overlay.keys()).copied() {
             let original = base.get(&number).map(|r| r.en.clone()).or_else(|| overlay.get(&number).map(|r| r.en.clone())).unwrap_or_default();
-            let shown = overlay.get(&number).map(|r| r.text.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| original.clone());
+            let shown = overlay.get(&number).map(|row| row.text.as_str())
+                .filter(|shown| !shown.is_empty() && placeholders(shown) == placeholders(&original))
+                .unwrap_or(&original).to_owned();
             rows.insert(number, Row { en: original, text: shown });
         }
-        Self { rows }
+        Self { language: chosen, rows }
     }
+
+    pub fn language(&self) -> &str { &self.language }
 
     pub fn tr(&self, number: u32) -> String {
         self.rows.get(&number).map(|row| if row.text.is_empty() { row.en.clone() } else { row.text.clone() }).unwrap_or_else(|| number.to_string())
@@ -43,9 +49,34 @@ impl Catalog {
 
     pub fn trf(&self, number: u32, args: &[&str]) -> String {
         let Some(row) = self.rows.get(&number) else { return number.to_string() };
-        let pattern = if row.text.matches("{}").count() == row.en.matches("{}").count() { &row.text } else { &row.en };
-        fill(pattern, args).unwrap_or_else(|| fill(&row.en, args).unwrap_or_else(|| row.en.clone()))
+        fill(&row.text, args).unwrap_or_else(|| fill(&row.en, args).unwrap_or_else(|| row.en.clone()))
     }
+    pub fn status(&self, number: u32, args: &[&str]) -> String {
+        let text = if args.is_empty() { self.tr(number) } else { self.trf(number, args) };
+        match number {
+            19 | 20 | 23 | 24 | 27..=33 | 61 | 110..=119 => format!("[YOIN-E{number:03}] {text}"),
+            _ => text,
+        }
+    }
+}
+
+// Catalogs support positional {} only. A changed name, index or spec is a mismatch.
+fn placeholders(text: &str) -> Vec<&str> {
+    let mut fields = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        rest = &rest[open + 1..];
+        if rest.starts_with('{') {
+            rest = &rest[1..];
+        } else if let Some(close) = rest.find('}') {
+            fields.push(&rest[..close]);
+            rest = &rest[close + 1..];
+        } else {
+            fields.push(rest);
+            break;
+        }
+    }
+    fields
 }
 
 pub fn languages(folder: &Path) -> Vec<String> {
@@ -102,7 +133,7 @@ fn fill(pattern: &str, args: &[&str]) -> Option<String> {
         index += 1;
         rest = &rest[pos + 2..];
     }
-    if index != args.len() && pattern.matches("{}").count() != args.len() {
+    if index != args.len() {
         return None;
     }
     out.push_str(rest);
@@ -114,7 +145,7 @@ fn safe_file(folder: &Path, name: &str) -> Option<PathBuf> {
         return None;
     }
     let root = folder.canonicalize().ok()?;
-    let path = root.join(format!("{name}.ini"));
+    let path = root.join(format!("{name}.ini")).canonicalize().ok()?;
     if path.parent()? != root || !path.is_file() {
         return None;
     }
@@ -124,7 +155,7 @@ fn safe_file(folder: &Path, name: &str) -> Option<PathBuf> {
 fn code_of(folder: &Path, name: &str) -> String {
     let Some(path) = safe_file(folder, name) else { return String::new() };
     let Ok(text) = std::fs::read_to_string(path) else { return String::new() };
-    for line in text.lines() {
+    for line in text.trim_start_matches('\u{feff}').lines() {
         let text = line.trim();
         if let Some(rest) = text.trim_start_matches(';').trim().strip_prefix("code") {
             if let Some(value) = rest.trim().strip_prefix('=') {
@@ -149,8 +180,7 @@ fn read_file(path: &Path) -> HashMap<u32, Row> {
         let Ok(number) = left.trim().parse::<u32>() else { continue };
         let original = original.trim().to_string();
         let shown = shown.trim();
-        let text = if shown.is_empty() { original.clone() } else { shown.to_string() };
-        table.insert(number, Row { en: original, text });
+        table.insert(number, Row { en: original, text: shown.to_owned() });
     }
     table
 }
@@ -185,6 +215,20 @@ mod tests {
 
     fn dir() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("languages")
+    }
+
+    #[test]
+    fn mismatched_placeholders_and_external_symlinks_fall_back() {
+        let folder = std::env::temp_dir().join(format!("yoin-i18n-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("English.ini"), "1 = Value {} = Value {}\n2 = Available = Available\n").unwrap();
+        std::fs::write(folder.join("Other.ini"), "1 = Value {} = {} {unwanted:spec}\n2 = Translated =\n").unwrap();
+        let catalog = Catalog::load(&folder, "Other");
+        assert_eq!(catalog.trf(1, &["ok"]), "Value ok");
+        assert_eq!(catalog.tr(2), "Available");
+        std::os::unix::fs::symlink(dir().join("Russian.ini"), folder.join("Outside.ini")).unwrap();
+        assert!(safe_file(&folder, "Outside").is_none());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

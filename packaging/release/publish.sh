@@ -32,39 +32,23 @@ if grep -E 'Test build|chmod |\./yoin' notes.md; then
     exit 1
 fi
 
+IMAGE="dist/yoin-x86_64.AppImage"
+SUM="${IMAGE}.sha256"
+ZSYNC="${IMAGE}.zsync"
+test -s "$IMAGE"
+test -s "$SUM"
+(cd dist && sha256sum --check "$(basename "$SUM")")
+set -- "$IMAGE" "$SUM"
 case "$VER" in
     *.*.0)
-        title="yoin ${VER}"
-        extra=""
+        test -s "$ZSYNC"
+        set -- "$@" "$ZSYNC" --latest
         ;;
     *)
-        title="yoin ${VER}"
-        extra="--prerelease"
+        test ! -e "$ZSYNC"
+        set -- "$@" --prerelease --latest=false
         ;;
 esac
-
-IMAGE="dist/yoin-x86_64.AppImage"
-ZSYNC="${IMAGE}.zsync"
-SUM="${IMAGE}.sha256"
-test -s "$IMAGE"
-test -s "$ZSYNC"
-test -s "$SUM"
-
-if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-    gh release upload "$TAG" "$IMAGE" "$ZSYNC" "$SUM" \
-        --repo "$GITHUB_REPOSITORY" \
-        --clobber
-    # shellcheck disable=SC2086
-    gh release edit "$TAG" \
-        --repo "$GITHUB_REPOSITORY" \
-        $extra \
-        --title "$title" \
-        --notes-file notes.md
-else
-    # shellcheck disable=SC2086
-    gh release create "$TAG" "$IMAGE" "$ZSYNC" "$SUM" \
-        --repo "$GITHUB_REPOSITORY" \
-        $extra \
-        --title "$title" \
-        --notes-file notes.md
-fi
+# Create the release only after the workflow has validated all its assets.
+gh release create "$TAG" "$@" --repo "$GITHUB_REPOSITORY" --verify-tag \
+    --title "yoin ${VER}" --notes-file notes.md

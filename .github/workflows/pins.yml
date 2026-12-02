@@ -17,6 +17,9 @@ jobs:
   pins:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    concurrency:
+      group: yoin-deps-write
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,12 +37,9 @@ jobs:
           git fetch origin main
           bash packaging/release/merge-ref.sh origin/main
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev file
+      - uses: ./.github/actions/build-setup
+        with:
+          cache-scope: appimage
 
       - name: Update pin
         id: pins
@@ -59,10 +59,7 @@ jobs:
 
       - name: Test
         if: steps.pins.outputs.changed == 'true'
-        run: |
-          node --test tests/*.cjs
-          cargo test --locked
-          cargo test --locked --manifest-path packaging/tools/Cargo.toml
+        run: sh packaging/check.sh
 
       - name: Prerelease
         if: steps.pins.outputs.changed == 'true'
@@ -73,11 +70,11 @@ jobs:
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
+          set -euo pipefail
           git add packaging/appimage/build.sh
           git commit -m "Update the pinned appimagetool."
           ver="$(bash packaging/release/prerelease.sh | tail -n 1)"
-          bash packaging/appimage/build.sh
-          git push origin HEAD:refs/heads/deps
-          git push origin "refs/tags/v${ver}"
+          bash packaging/appimage/build.sh test
+          sh packaging/appimage/check-session.sh
+          git push --atomic origin HEAD:refs/heads/deps "refs/tags/v${ver}"
           bash packaging/release/publish.sh "v${ver}"

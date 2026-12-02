@@ -9,7 +9,6 @@ statically, including the tray (ksni) and the windows (slint, FemtoVG
 OpenGL). Qt, PySide, and CPython are not in this image.
 
 Shared libraries copied next to the binary are listed in LIBS.txt. They
-keep their own licenses. Typical names are fontconfig and freetype. glibc
-is not bundled. Wayland, xkbcommon, libGL, libEGL, and the GPU driver are
-not bundled either: the host provides them, so the window can composite
-transparent corners.
+keep their own licenses. The image includes the Wayland and X11 clients,
+keyboard handling and font discovery. The host supplies glibc and the
+OpenGL/EGL loader and drivers for its graphics hardware.

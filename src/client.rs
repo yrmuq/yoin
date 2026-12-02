@@ -29,7 +29,7 @@ pub struct Session {
 #[derive(Debug)]
 pub enum ClientEv {
     Status(u32),
-    StatusText(String),
+    StatusDetail(u32, String),
     Registered(String),
     Entities(Vec<Entity>),
     State(Entity),
@@ -100,31 +100,33 @@ async fn run_once(
                 session.webhook_id = webhook.clone();
                 let _ = out.send(ClientEv::Registered(webhook));
             }
-            Err(code) => {
-                let _ = out.send(match code {
-                    27 => ClientEv::Connection(27),
-                    30 => ClientEv::Connection(30),
-                    31 => ClientEv::Connection(31),
-                    28 => ClientEv::Connection(28),
-                    other => {
-                        let _ = out.send(ClientEv::Connection(32));
-                        ClientEv::StatusText(crate::i18n::Catalog::load(&crate::i18n::language_dir(), "English").trf(29, &[&other.to_string()]))
-                    },
-                });
-                return if code == 27 { Loop::Wait } else { Loop::Retry { session, immediate: false } };
+            Err(error) => {
+                let (status, wait) = match error {
+                    RegistrationError::Status(id) => (id, matches!(id, 27 | 110)),
+                    RegistrationError::Http(code) => {
+                        let _ = out.send(ClientEv::StatusDetail(117, code.to_string()));
+                        (118, false)
+                    }
+                };
+                let _ = out.send(ClientEv::Connection(status));
+                return if wait { Loop::Wait } else { Loop::Retry { session, immediate: false } };
             }
         }
     }
     let url = match ha::ws_url(&session.url) {
         Ok(url) => url,
         Err(_) => {
-            let _ = out.send(ClientEv::Connection(28));
+            let _ = out.send(ClientEv::Connection(110));
             return Loop::Wait;
         }
     };
-    let Ok(Ok((socket, _))) = tokio::time::timeout(Duration::from_secs(15), connect_async(&url)).await else {
-        let _ = out.send(ClientEv::Connection(28));
-        return Loop::Retry { session, immediate: false };
+    let socket = match tokio::time::timeout(Duration::from_secs(15), connect_async(&url)).await {
+        Ok(Ok((socket, _))) => socket,
+        failure => {
+            let id = if failure.is_err() { 111 } else { 28 };
+            let _ = out.send(ClientEv::Connection(id));
+            return Loop::Retry { session, immediate: false };
+        }
     };
     let (mut write, mut read) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
@@ -174,12 +176,12 @@ async fn run_once(
             }
             _ = heartbeat.tick() => {
                 if !ready {
-                    let _ = out.send(ClientEv::Connection(32));
+                    let _ = out.send(ClientEv::Connection(112));
                     writer.abort();
                     return Loop::Retry { session, immediate: false };
                 }
                 if last_received.elapsed() >= Duration::from_secs(90) {
-                    let _ = out.send(ClientEv::Connection(24));
+                    let _ = out.send(ClientEv::Connection(113));
                     writer.abort();
                     return Loop::Retry { session, immediate: false };
                 }
@@ -276,7 +278,7 @@ async fn run_once(
                                     if message.is_empty() {
                                         let _ = out.send(ClientEv::Status(33));
                                     } else {
-                                        let _ = out.send(ClientEv::StatusText(message));
+                                        let _ = out.send(ClientEv::StatusDetail(119, message));
                                     }
                                 }
                                 let _ = entity;
@@ -314,12 +316,18 @@ fn send_service(
     let _ = tx.send(body.to_string());
 }
 
-async fn register(session: &Session) -> Result<String, u16> {
+enum RegistrationError {
+    Status(u32),
+    Http(u16),
+}
+
+async fn register(session: &Session) -> Result<String, RegistrationError> {
+    use RegistrationError::{Http, Status};
     let url = ha::http_url(&session.url, "/api/mobile_app/registrations");
     if ha::ws_url(&session.url).is_err() {
-        return Err(28);
+        return Err(Status(110));
     }
-    let client = reqwest::Client::builder().use_rustls_tls().timeout(Duration::from_secs(15)).build().map_err(|_| 28u16)?;
+    let client = reqwest::Client::builder().use_rustls_tls().timeout(Duration::from_secs(15)).build().map_err(|_| Status(114))?;
     let os_version = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_else(|_| "linux".into());
     let body = ha::registration_body(&session.device_id, &session.device_name, env!("CARGO_PKG_VERSION"), os_version.trim());
     let response = client
@@ -328,16 +336,16 @@ async fn register(session: &Session) -> Result<String, u16> {
         .json(&body)
         .send()
         .await
-        .map_err(|_| 28u16)?;
+        .map_err(|error| Status(if error.is_timeout() { 115 } else { 116 }))?;
     let code = response.status().as_u16();
     if code == 401 || code == 403 {
-        return Err(27);
+        return Err(Status(27));
     }
     if code != 200 && code != 201 {
-        return Err(code);
+        return Err(Http(code));
     }
-    let data: Value = response.json().await.map_err(|_| 30u16)?;
-    data.get("webhook_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| s.to_string()).ok_or(31)
+    let data: Value = response.json().await.map_err(|_| Status(30))?;
+    data.get("webhook_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| s.to_string()).ok_or(Status(31))
 }
 
 #[cfg(test)]
@@ -409,7 +417,7 @@ mod tests {
             session.url = "invalid-address".into();
             session.webhook_id = "registered".into();
             tx.send(ClientCmd::Start(session)).unwrap();
-            while !matches!(events.recv().await.unwrap(), ClientEv::Connection(28)) {}
+            while !matches!(events.recv().await.unwrap(), ClientEv::Connection(110)) {}
         }).await.expect("registration rejection stopped the client");
         server.join().unwrap();
     }
