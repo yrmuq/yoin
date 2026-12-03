@@ -75,7 +75,7 @@ Stable releases are `X.Y.0`. Versions `X.Y.Z` with `Z` greater than 0 are depend
 
 ### AppImage
 
-`yoin` needs a Plasma session with a StatusNotifier tray.
+`yoin` needs a Plasma session with a StatusNotifier tray. The AppImage uses the host Fontconfig and, in a Wayland session, the host Wayland libraries.
 
 Download the latest stable `.AppImage` from the [latest release](https://github.com/yrmuq/yoin/releases/latest). Other builds are on the [releases page](https://github.com/yrmuq/yoin/releases).
 

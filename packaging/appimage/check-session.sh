@@ -3,6 +3,18 @@
 set -eu
 if [ "${1:-}" != in-session ]; then
     image="$(realpath "${1:-dist/yoin-x86_64.AppImage}")"
+    contents="$(mktemp -d)"
+    trap 'rm -rf "$contents"' EXIT
+    (cd "$contents" && "$image" --appimage-extract 'usr/lib/*' >/dev/null)
+    if [ ! -d "$contents/squashfs-root/usr/lib" ]; then
+        echo "[YOIN-E007] Could not inspect the AppImage library directory." >&2
+        exit 1
+    fi
+    forbidden="$(find "$contents/squashfs-root/usr/lib" \( -name 'libwayland-*.so*' -o -name 'libfontconfig.so*' \) -print)"
+    if [ -n "$forbidden" ]; then
+        printf '[YOIN-E008] The AppImage bundles host Wayland or Fontconfig libraries:\n%s\n' "$forbidden" >&2
+        exit 1
+    fi
     for backend in x11 wayland; do
         dbus-run-session -- sh "$0" in-session "$backend" "$image"
     done
@@ -76,6 +88,10 @@ for i in $(seq 1 75); do
                     fi
                     sleep 0.2
                 done
+                if grep -E '^Fontconfig (warning|error):' "$root/app.log" >&2; then
+                    echo "[YOIN-E009] Fontconfig could not read the host configuration cleanly in the $backend session." >&2
+                    exit 1
+                fi
                 echo "AppImage opened native $backend settings and tray panel"
                 exit 0
             fi

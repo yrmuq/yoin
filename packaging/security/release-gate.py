@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from report import LOCKS, released_fixes
+from report import LOCKS, finding_key, released_fixes
 
 PLATFORM = "x86_64-unknown-linux-gnu"
 
@@ -42,7 +42,18 @@ if __name__ == "__main__":
     results = json.loads(Path(report_path).read_text())
     if results["sha"] != sha or results["targets"] != sorted(LOCKS):
         raise SystemExit("The release scan does not cover the expected commit and both Cargo projects")
-    blocking = list(blockers(results, cargo_tree))
-    for item, fixed in blocking:
+    waivers = {finding_key(item): item["waivers"] for item in results["waived"]}
+    blocked = False
+    reported = set()
+    for item, fixed in blockers(results, cargo_tree):
+        reasons = waivers.get(finding_key(item), ())
+        if reasons:
+            for entry in reasons:
+                waiver = entry["id"], entry["statement"], entry["expired_at"]
+                if waiver not in reported:
+                    print("Active waiver: {} — {} (expires {})".format(*waiver))
+                    reported.add(waiver)
+            continue
+        blocked = True
         print(f'{item["severity"]} {item["advisory"]} {item["package"]} on {PLATFORM}: {item["installed"]} → {fixed}')
-    sys.exit(bool(blocking))
+    sys.exit(blocked)

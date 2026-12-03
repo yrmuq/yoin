@@ -72,7 +72,9 @@ copy_library() (
     base="$(basename "$lib")"
     case "$base" in
         libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*|libutil.so*|ld-linux*) exit 0 ;;
-        libGL.so*|libEGL.so*|libGLdispatch.so*|libGLX.so*|libOpenGL.so*|libGLESv2.so*|libGLX_mesa.so*|libEGL_mesa.so*|libglapi.so*|libdrm.so*|libgbm.so*|libwayland-egl.so*|libgallium*.so*) exit 0 ;;
+        libGL.so*|libEGL.so*|libGLdispatch.so*|libGLX.so*|libOpenGL.so*|libGLESv2.so*|libGLX_mesa.so*|libEGL_mesa.so*|libglapi.so*|libdrm.so*|libgbm.so*|libgallium*.so*) exit 0 ;;
+        # Keep the host Mesa and font configuration matched to their libraries.
+        libwayland-*.so*|libfontconfig.so*) exit 0 ;;
     esac
     cp -L "$lib" "$APPDIR/usr/lib/$base"
 )
@@ -81,7 +83,7 @@ linked_libraries() {
 }
 # winit opens the session libraries dynamically, so ldd on yoin alone misses them.
 linked_libraries "$BIN" > "$WORK/libraries"
-for name in libfontconfig.so.1 libwayland-client.so.0 libwayland-cursor.so.0 libxkbcommon.so.0 libxkbcommon-x11.so.0 libX11.so.6 libX11-xcb.so.1 libXcursor.so.1 libXi.so.6 libXrandr.so.2; do
+for name in libxkbcommon.so.0 libxkbcommon-x11.so.0 libX11.so.6 libX11-xcb.so.1 libXcursor.so.1 libXi.so.6 libXrandr.so.2; do
     library="$(ldconfig -p | awk -v name="$name" '$1 == name && /x86-64/ {print $NF; exit}')"
     if [ -z "$library" ]; then
         echo "Missing required session library $name" >&2

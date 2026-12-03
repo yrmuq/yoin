@@ -101,20 +101,8 @@ jobs:
 
   release-scan:
     if: github.ref == 'refs/heads/dev' && inputs.release_scan == true
-    runs-on: ubuntu-24.04
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Scan the exact development commit
-        run: |
-          sh packaging/security/scan.sh . "$GITHUB_SHA" "$RUNNER_TEMP/scan"
-          python3 packaging/security/release-gate.py "$RUNNER_TEMP/scan/report.json" "$GITHUB_SHA"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: trivy-release-gate
-          path: ${{ runner.temp }}/scan
-          if-no-files-found: ignore
+    uses: ./.github/workflows/trivy.yml
+    with:
+      release: true

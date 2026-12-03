@@ -49,16 +49,16 @@ def released_fixes(item):
     return [candidate for candidate in fixes if released(package, candidate)]
 
 
-def report(sha, folder):
-    database = json.loads((folder / "database.json").read_text())["VulnerabilityDB"]
-    now = dt.datetime.now(dt.timezone.utc)
-    if not dt.datetime.fromisoformat(database["UpdatedAt"]) <= now < dt.datetime.fromisoformat(database["NextUpdate"]):
-        raise ValueError("Trivy vulnerability database is stale")
-    results = json.loads((folder / "trivy.json").read_text())["Results"]
+def finding_key(item):
+    return tuple(item[key] for key in ("target", "advisory", "package", "installed"))
+
+
+def read_scan(path):
+    results = json.loads(path.read_text())["Results"]
     locks = set()
     findings = []
     for result in results:
-        target = result["Target"].removeprefix("./").removeprefix("source/")
+        target = result["Target"].removeprefix("./").removeprefix("source/").removeprefix("trivy-source/")
         if target in LOCKS and result["Type"] == "cargo" and result.get("Packages"):
             locks.add(target)
         for vulnerability in result.get("Vulnerabilities") or ():
@@ -72,7 +72,31 @@ def report(sha, folder):
             })
     if locks != set(LOCKS):
         raise ValueError(f"Trivy did not cover: {', '.join(sorted(set(LOCKS) - locks))}")
-    return {"sha": sha, "scanned_at": now.isoformat(), "targets": sorted(locks), "findings": findings}
+    return findings
+
+
+def report(sha, folder):
+    database = json.loads((folder / "database.json").read_text())["VulnerabilityDB"]
+    now = dt.datetime.now(dt.timezone.utc)
+    if not dt.datetime.fromisoformat(database["UpdatedAt"]) <= now < dt.datetime.fromisoformat(database["NextUpdate"]):
+        raise ValueError("Trivy vulnerability database is stale")
+    findings = read_scan(folder / "trivy.json")
+    waived = []
+    if (folder / "gate.json").is_file():
+        from waivers import applicable, read_waivers
+
+        retained = {finding_key(item) for item in read_scan(folder / "gate.json")}
+        entries = read_waivers(folder / "waivers.yaml")
+        for item in findings:
+            if finding_key(item) in retained:
+                continue
+            reasons = [entry for entry in entries if applicable(entry, item)
+                       and dt.date.fromisoformat(entry["expired_at"]) > now.date()]
+            if not reasons:
+                raise ValueError(f"Trivy removed a finding without a matching waiver: {finding_key(item)}")
+            waived.append(dict(item, waivers=reasons))
+    return {"sha": sha, "scanned_at": now.isoformat(), "targets": sorted(LOCKS),
+            "findings": findings, "waived": waived}
 
 
 def main():

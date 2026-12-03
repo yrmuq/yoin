@@ -27,7 +27,7 @@ jobs:
           ref: deps
           path: deps-source
           persist-credentials: false
-      - name: Propose updated appimagetool and Trivy pins
+      - name: Propose an updated appimagetool pin
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_AUTHOR_NAME: github-actions[bot]
@@ -48,12 +48,10 @@ jobs:
           code=0
           sh packaging/release/pin-tool.sh deps-source/packaging/appimage/build.sh || code=$?
           if [ "$code" != 0 ] && [ "$code" != 2 ]; then exit "$code"; fi
-          gh api repos/aquasecurity/trivy/releases/latest |
-            python3 packaging/security/pin-trivy.py deps-source/packaging/security/scan.sh
           cd deps-source
           if git diff --quiet; then exit 0; fi
-          git add packaging/appimage/build.sh packaging/security/scan.sh
-          git commit -m "Update the pinned build tools"
+          git add packaging/appimage/build.sh
+          git commit -m "Update the pinned appimagetool"
           tree=$(git rev-parse 'HEAD^{tree}')
           branch="automation/pins-${tree:0:16}"
           gh auth setup-git
@@ -64,6 +62,6 @@ jobs:
           else
             git push origin "HEAD:refs/heads/$branch"
           fi
-          pr=$(gh pr create --base deps --head "$branch" --title "Update the pinned build tools" \
-            --body "Refresh the verified appimagetool and Trivy pins through the dependency build.")
+          pr=$(gh pr create --base deps --head "$branch" --title "Update the pinned appimagetool" \
+            --body "Refresh the verified appimagetool pin through the dependency build.")
           gh workflow run dependency-build.yml --ref main -f number="${pr##*/}" -f head="$(git rev-parse HEAD)"

@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Trivy scan
+run-name: Trivy ${{ github.sha }} / ${{ inputs.release && 'release-scan' || 'scan' }}
+on:
+  pull_request:
+    branches: [main, dev, deps]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Run the stable release gate for the selected dev commit
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+      source_ref:
+        description: Dependency branch ref for the scheduled scan
+        type: string
+        default: ''
+      candidate_sha:
+        description: Exact merged commit from the dependency-plan bundle
+        type: string
+        default: ''
+      fixes:
+        description: Advisories the candidate must fix, as JSON
+        type: string
+        default: ''
+    outputs:
+      sha:
+        description: Exact scanned source commit
+        value: ${{ jobs.scan.outputs.sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.candidate_sha
+        with:
+          name: dependency-plan
+          path: ${{ runner.temp }}/trivy-plan
+      - name: Materialize the exact scan source
+        id: source
+        env:
+          SOURCE_REF: ${{ inputs.source_ref || '' }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha || '' }}
+          RELEASE_GATE: ${{ inputs.release || false }}
+        run: |
+          set -eu
+          repo=.
+          sha="$GITHUB_SHA"
+          if [ "$RELEASE_GATE" = true ]; then
+            test "$GITHUB_REF" = refs/heads/dev
+            test -z "$SOURCE_REF$CANDIDATE_SHA"
+          fi
+          if [ -n "$CANDIDATE_SHA" ]; then
+            git clone "$RUNNER_TEMP/trivy-plan/candidate.bundle" "$RUNNER_TEMP/trivy-repo"
+            repo="$RUNNER_TEMP/trivy-repo"
+            sha="$CANDIDATE_SHA"
+            test "$(git -C "$repo" rev-parse HEAD)" = "$sha"
+          elif [ -n "$SOURCE_REF" ]; then
+            test "$SOURCE_REF" = refs/heads/deps
+            git fetch --depth=1 origin "$SOURCE_REF"
+            sha=$(git rev-parse FETCH_HEAD)
+          fi
+          mkdir -p "$RUNNER_TEMP/trivy-report"
+          sh packaging/security/scan.sh "$repo" "$sha" "$RUNNER_TEMP/trivy-source"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Scan the repository and keep all findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNOREFILE: /dev/null
+          TRIVY_CONFIG: /dev/null
+        with:
+          scan-type: fs
+          scan-ref: ${{ runner.temp }}/trivy-source
+          scanners: vuln
+          format: json
+          list-all-pkgs: 'true'
+          cache: 'false'
+          cache-dir: ${{ runner.temp }}/trivy-cache
+          timeout: 12m
+          output: ${{ runner.temp }}/trivy-report/trivy.json
+      - name: Apply approved waivers to the gate and prepare evidence
+        env:
+          SHA: ${{ steps.source.outputs.sha }}
+          APPLY_WAIVERS: ${{ inputs.release || inputs.source_ref == 'refs/heads/deps' }}
+        run: |
+          set -eu
+          report="$RUNNER_TEMP/trivy-report"
+          trivy version --cache-dir "$RUNNER_TEMP/trivy-cache" --format json > "$report/database.json"
+          waiver="$RUNNER_TEMP/trivy-source/.trivyignore.yaml"
+          if [ "$APPLY_WAIVERS" = true ]; then test ! -L "$waiver"; fi
+          if [ "$APPLY_WAIVERS" = true ] && [ -f "$waiver" ]; then
+            /usr/bin/python3 -c 'import yaml' || {
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends python3-yaml
+            }
+            /usr/bin/python3 -B packaging/security/waivers.py "$waiver"
+            cp "$waiver" "$report/waivers.yaml"
+            (cd "$RUNNER_TEMP/trivy-source" && TRIVY_CONFIG=/dev/null trivy convert \
+              --ignorefile "$report/waivers.yaml" --format json --list-all-pkgs \
+              --output "$report/gate.json" "$report/trivy.json")
+          fi
+          /usr/bin/python3 -B packaging/security/report.py "$SHA" "$report"
+      - name: Check that the stable release may proceed
+        if: inputs.release
+        env:
+          SHA: ${{ steps.source.outputs.sha }}
+        run: /usr/bin/python3 -B packaging/security/release-gate.py "$RUNNER_TEMP/trivy-report/report.json" "$SHA"
+      - name: Confirm that the proposed dependency updates fix the findings
+        if: inputs.candidate_sha
+        env:
+          FIXES: ${{ inputs.fixes }}
+        run: python3 -B packaging/security/check-fixes.py "$RUNNER_TEMP/trivy-report/report.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: ${{ inputs.release && 'trivy-release-gate' || 'trivy-report' }}
+          path: ${{ runner.temp }}/trivy-report
+          if-no-files-found: ignore
+          overwrite: true
