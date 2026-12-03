@@ -86,32 +86,12 @@ jobs:
 
   scan:
     needs: plan
-    runs-on: ubuntu-24.04
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: dependency-plan
-          path: ${{ runner.temp }}/plan
-      - name: Scan the planned source
-        env:
-          CANDIDATE_SHA: ${{ needs.plan.outputs.sha }}
-          FIXES: ${{ inputs.fixes }}
-        run: |
-          git clone "$RUNNER_TEMP/plan/candidate.bundle" candidate
-          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA"
-          sh packaging/security/scan.sh candidate "$CANDIDATE_SHA" "$RUNNER_TEMP/scan"
-          python3 packaging/security/check-fixes.py "$RUNNER_TEMP/scan/report.json"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: dependency-scan
-          path: ${{ runner.temp }}/scan
-          if-no-files-found: ignore
+    uses: ./.github/workflows/trivy.yml
+    with:
+      candidate_sha: ${{ needs.plan.outputs.sha }}
+      fixes: ${{ inputs.fixes }}
 
   merge:
     needs: [plan, build, scan]

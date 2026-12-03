@@ -26,8 +26,10 @@ Read only the row the task needs.
 - `.github/workflows/dev.yml` — every push to `dev` updates the draft. It does not take a version number or create a tag.
 - `.github/workflows/deps.yml`, `.github/workflows/dependency-build.yml` — route Dependabot PRs, then test and scan the exact candidate before merging into `deps`.
 - `.github/workflows/weekly-prerelease.yml`, `packaging/release/weekly-plan.py` — reserve the Friday cutoff SHA and version, then test, build and publish the weekly AppImage from that source.
-- `.github/workflows/pins.yml` — appimagetool and Trivy pin PRs into `deps`, Friday 09:00 UTC.
-- `packaging/security/`, `.github/workflows/security.yml` — isolated Trivy scans of both Cargo projects, fix proposals into `deps` and evidence for the fresh release gate in `.github/workflows/dev.yml`.
+- `.github/workflows/pins.yml` — appimagetool pin PRs into `deps`, Friday 09:00 UTC.
+- `.github/workflows/trivy.yml` — read-only Trivy scans for PRs, exact dependency candidates and the fresh dev release gate.
+- `.github/workflows/trivy-scheduled.yml` — Friday 09:00 UTC Trivy scan of `deps`, fix proposals and expired or obsolete waiver cleanup PRs.
+- `packaging/security/`, `.trivyignore.yaml` — evidence for both Cargo lockfiles and temporary waivers scoped to an advisory and exact lockfile paths.
 - `.github/workflows/sync-deps.yml` — on a push to `main`, updates `deps` from `main` and keeps commits that exist only on `deps`.
 - `packaging/release/` — versioning, draft and release publication, Dependabot routing, and dependency branch synchronization.
 - `packaging/appimage/check-session.sh` — opens the AppImage with a fresh profile in native X11 and Wayland and checks its D-Bus tray item.

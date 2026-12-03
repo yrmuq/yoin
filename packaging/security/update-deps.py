@@ -7,7 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tomllib
-from report import LOCKS, released_fixes
+from report import LOCKS, finding_key, released_fixes
+from waivers import prune_waivers, read_waivers, write_waivers
 
 
 def versions(text, package):
@@ -28,9 +29,43 @@ def gh(*args):
     return subprocess.check_output(["gh", *args], text=True).strip()
 
 
-def queue(number, head, item):
+def queue(number, head, item=None):
+    args = ["-f", "fixes=" + json.dumps([item])] if item else []
     gh("workflow", "run", "dependency-build.yml", "--ref", "main", "-f", f"number={number}",
-       "-f", f"head={head}", "-f", "fixes=" + json.dumps([item]))
+       "-f", f"head={head}", *args)
+
+
+def cleanup_waivers(summary, prs):
+    path = Path(".trivyignore.yaml")
+    if not path.exists() and not path.is_symlink():
+        return
+    entries = read_waivers(path)
+    today = dt.datetime.now(dt.timezone.utc).date()
+    active = prune_waivers(entries, summary["findings"], today)
+    if active == entries:
+        return
+    write_waivers(path, active)
+    title = "Remove expired and obsolete Trivy waivers"
+    git("add", str(path))
+    tree = git("write-tree")
+    branch = f"automation/trivy-waivers-{tree[:16]}"
+    for pr in prs:
+        if pr["baseRefName"] == "deps" and pr["headRefName"] == branch:
+            queue(pr["number"], pr["headRefOid"])
+            return
+    if git("ls-remote", "origin", f"refs/heads/{branch}"):
+        git("fetch", "origin", f"refs/heads/{branch}")
+        if git("rev-parse", "FETCH_HEAD^{tree}") != tree:
+            raise ValueError(f"{branch} does not contain the expected waiver cleanup")
+        head = git("rev-parse", "FETCH_HEAD")
+    else:
+        git("commit", "-m", title)
+        git("push", "origin", f"HEAD:refs/heads/{branch}")
+        head = git("rev-parse", "HEAD")
+    url = gh("pr", "create", "--base", "deps", "--head", branch, "--title", title,
+             "--body", f'Remove waivers expired or absent from the complete Trivy report for {summary["sha"]}.')
+    queue(int(url.rsplit("/", 1)[1]), head)
+    print(url)
 
 
 def fix(item, prs, sha):
@@ -107,11 +142,20 @@ def main():
     prs = [pr for page in json.loads(gh("api", "--paginate", "--slurp",
                                       f'repos/{os.environ["GITHUB_REPOSITORY"]}/pulls?state=open&per_page=100'))
            for pr in page]
-    prs = [{"number": pr["number"], "headRefOid": pr["head"]["sha"], "baseRefName": pr["base"]["ref"]}
+    prs = [{"number": pr["number"], "headRefOid": pr["head"]["sha"], "baseRefName": pr["base"]["ref"], "headRefName": pr["head"]["ref"]}
            for pr in prs if pr["head"]["repo"] and pr["head"]["repo"]["full_name"] == os.environ["GITHUB_REPOSITORY"]
            and pr["user"]["login"] in {"dependabot[bot]", "github-actions[bot]"} and not pr["draft"]]
     failures = []
+    try:
+        cleanup_waivers(summary, prs)
+    except (ValueError, subprocess.CalledProcessError) as error:
+        failures.append(str(error))
+    finally:
+        git("reset", "--hard", sha)
+    waived = {finding_key(item) for item in summary["waived"]}
     for item in summary["findings"]:
+        if finding_key(item) in waived:
+            continue
         try:
             fix(item, prs, sha)
         except (ValueError, subprocess.CalledProcessError) as error:
