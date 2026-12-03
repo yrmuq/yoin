@@ -1,83 +1,69 @@
-# Copyright (C) 2026 yrmuq
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Friday 09:00 UTC: refresh the appimagetool pin Dependabot cannot see.
-# The result is a dependency prerelease on deps, not a commit on main.
-
-name: Pins
-
+name: Update build tool pins
 on:
   schedule:
     - cron: "0 9 * * 5"
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
+concurrency:
+  group: yoin-deps-write
+  queue: max
 
 jobs:
   pins:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
-          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
           ref: deps
-
-      - name: Update deps from main
+          path: deps-source
+          persist-credentials: false
+      - name: Propose updated appimagetool and Trivy pins
         env:
+          GH_TOKEN: ${{ github.token }}
           GIT_AUTHOR_NAME: github-actions[bot]
           GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
-          git fetch origin main
-          bash packaging/release/merge-ref.sh origin/main
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev file
-
-      - name: Update pin
-        id: pins
-        run: |
-          set +e
-          sh packaging/release/pin-tool.sh
-          code=$?
-          set -e
-          if [ "$code" = 2 ]; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          # Let the existing candidate finish before proposing more changes.
+          existing=$(gh pr list --base deps --state open --json number,headRefName,headRefOid \
+            --jq '[.[] | select(.headRefName | startswith("automation/pins-"))][0]')
+          if [ -n "$existing" ] && [ "$existing" != null ]; then
+            gh workflow run dependency-build.yml --ref main \
+              -f number="$(jq -r .number <<< "$existing")" -f head="$(jq -r .headRefOid <<< "$existing")"
             exit 0
           fi
-          if [ "$code" != 0 ]; then
-            exit "$code"
+          rustup default stable
+          code=0
+          sh packaging/release/pin-tool.sh deps-source/packaging/appimage/build.sh || code=$?
+          if [ "$code" != 0 ] && [ "$code" != 2 ]; then exit "$code"; fi
+          gh api repos/aquasecurity/trivy/releases/latest |
+            python3 packaging/security/pin-trivy.py deps-source/packaging/security/scan.sh
+          cd deps-source
+          if git diff --quiet; then exit 0; fi
+          git add packaging/appimage/build.sh packaging/security/scan.sh
+          git commit -m "Update the pinned build tools"
+          tree=$(git rev-parse 'HEAD^{tree}')
+          branch="automation/pins-${tree:0:16}"
+          gh auth setup-git
+          if [ -n "$(git ls-remote origin "refs/heads/$branch")" ]; then
+            git fetch origin "refs/heads/$branch"
+            test "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$tree"
+            git switch --detach FETCH_HEAD
+          else
+            git push origin "HEAD:refs/heads/$branch"
           fi
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-
-      - name: Test
-        if: steps.pins.outputs.changed == 'true'
-        run: |
-          node --test tests/*.cjs
-          cargo test --locked
-          cargo test --locked --manifest-path packaging/tools/Cargo.toml
-
-      - name: Prerelease
-        if: steps.pins.outputs.changed == 'true'
-        env:
-          GIT_AUTHOR_NAME: github-actions[bot]
-          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-          GIT_COMMITTER_NAME: github-actions[bot]
-          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          git add packaging/appimage/build.sh
-          git commit -m "Update the pinned appimagetool."
-          ver="$(bash packaging/release/prerelease.sh | tail -n 1)"
-          bash packaging/appimage/build.sh
-          git push origin HEAD:refs/heads/deps
-          git push origin "refs/tags/v${ver}"
-          bash packaging/release/publish.sh "v${ver}"
+          pr=$(gh pr create --base deps --head "$branch" --title "Update the pinned build tools" \
+            --body "Refresh the verified appimagetool and Trivy pins through the dependency build.")
+          gh workflow run dependency-build.yml --ref main -f number="${pr##*/}" -f head="$(git rev-parse HEAD)"

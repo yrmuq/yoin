@@ -62,7 +62,7 @@ impl Default for Config {
             lock_window_size: true,
             autostart: false,
             auto_check_updates: true,
-            language: String::new(),
+            language: "system".into(),
             theme: "system".into(),
             layout: "list".into(),
             button_size: 40,
@@ -142,6 +142,7 @@ pub fn normalize(mut cfg: Config) -> Config {
         *label = trimmed.chars().take(80).collect();
     }
     cfg.language = cfg.language.trim().to_string();
+    if cfg.language.is_empty() { cfg.language = "system".into(); }
     cfg
 }
 

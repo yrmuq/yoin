@@ -14,7 +14,7 @@ if [ "$#" -lt 3 ]; then
     echo "not a merge"
     exit 0
 fi
-git fetch origin dev
+git fetch origin refs/heads/dev:refs/remotes/origin/dev
 if ! git merge-base --is-ancestor "$3" origin/dev; then
     echo "merge is not from dev"
     exit 0

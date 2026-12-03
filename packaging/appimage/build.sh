@@ -4,6 +4,9 @@
 # Build the Rust AppImage. Not a 1.0 release. x86_64 only.
 set -eu
 
+channel="${1:-test}"
+case "$channel" in stable|prerelease|test) ;; *) echo "Unknown AppImage channel: $channel" >&2; exit 2 ;; esac
+
 ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
 PACK="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 WORK="$PACK/build"
@@ -13,8 +16,8 @@ DIST="$ROOT/dist"
 mkdir -p "$CACHE" "$DIST"
 
 TOOL="$CACHE/appimagetool-x86_64.AppImage"
-TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
-TOOL_SHA="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+TOOL_SHA="e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03"
 
 if [ ! -s "$TOOL" ] || ! echo "$TOOL_SHA  $TOOL" | sha256sum -c - >/dev/null 2>&1; then
     echo "fetch $TOOL_URL"
@@ -46,7 +49,7 @@ if ! pkg-config --exists gl || ! pkg-config --exists egl; then
 fi
 
 cd "$ROOT"
-cargo build --release
+cargo build --locked --release
 BIN="$ROOT/target/release/yoin"
 test -x "$BIN"
 
@@ -63,23 +66,34 @@ cp -a "$ROOT/assets/icon.png" "$ROOT/assets/icon.svg" "$ROOT/assets/tray-dark.pn
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/README.md" "$APPDIR/usr/share/doc/yoin/"
 cp "$PACK/BUNDLED.txt" "$APPDIR/usr/share/doc/yoin/BUNDLED.txt"
 
-: > "$APPDIR/usr/share/doc/yoin/LIBS.txt"
-ldd "$BIN" | awk '/=>/ { print $3 }' | while read -r lib; do
-    [ -n "$lib" ] || continue
-    [ -f "$lib" ] || continue
-    base=$(basename "$lib")
+copy_library() (
+    lib="$1"
+    [ -f "$lib" ] || exit 1
+    base="$(basename "$lib")"
     case "$base" in
-        libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*|libutil.so*|ld-linux*)
-            continue
-            ;;
-        libGL.so*|libEGL.so*|libGLdispatch.so*|libGLX.so*|libOpenGL.so*|libGLESv2.so*|libGLX_mesa.so*|libEGL_mesa.so*|libglapi.so*|libdrm.so*|libgbm.so*|libwayland-egl.so*|libgallium*.so*)
-            continue
-            ;;
+        libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*|libutil.so*|ld-linux*) exit 0 ;;
+        libGL.so*|libEGL.so*|libGLdispatch.so*|libGLX.so*|libOpenGL.so*|libGLESv2.so*|libGLX_mesa.so*|libEGL_mesa.so*|libglapi.so*|libdrm.so*|libgbm.so*|libwayland-egl.so*|libgallium*.so*) exit 0 ;;
     esac
-    cp -a "$lib" "$APPDIR/usr/lib/$base"
-    echo "$base" >> "$APPDIR/usr/share/doc/yoin/LIBS.txt"
+    cp -L "$lib" "$APPDIR/usr/lib/$base"
+)
+linked_libraries() {
+    LC_ALL=C ldd "$1" | awk '$2 == "=>" { if ($3 == "not") bad=1; else print $3 } END { exit bad }'
+}
+# winit opens the session libraries dynamically, so ldd on yoin alone misses them.
+linked_libraries "$BIN" > "$WORK/libraries"
+for name in libfontconfig.so.1 libwayland-client.so.0 libwayland-cursor.so.0 libxkbcommon.so.0 libxkbcommon-x11.so.0 libX11.so.6 libX11-xcb.so.1 libXcursor.so.1 libXi.so.6 libXrandr.so.2; do
+    library="$(ldconfig -p | awk -v name="$name" '$1 == name && /x86-64/ {print $NF; exit}')"
+    if [ -z "$library" ]; then
+        echo "Missing required session library $name" >&2
+        exit 1
+    fi
+    printf '%s\n' "$library" >> "$WORK/libraries"
+    linked_libraries "$library" >> "$WORK/libraries"
 done
-sort -u "$APPDIR/usr/share/doc/yoin/LIBS.txt" -o "$APPDIR/usr/share/doc/yoin/LIBS.txt"
+while IFS= read -r lib; do
+    copy_library "$lib"
+done < "$WORK/libraries"
+ls -1 "$APPDIR/usr/lib" > "$APPDIR/usr/share/doc/yoin/LIBS.txt"
 
 cp "$PACK/AppRun" "$APPDIR/AppRun"
 chmod +x "$APPDIR/AppRun" "$APPDIR/usr/bin/yoin"
@@ -90,25 +104,37 @@ cp "$ROOT/assets/icon.png" "$APPDIR/.DirIcon"
 cp "$ROOT/assets/icon.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/yoin.png"
 
 OUT="$DIST/yoin-x86_64.AppImage"
-rm -f "$OUT" "$OUT.zsync" "$DIST/yoin-x86_64.AppImage.sha256"
-UPDATE="gh-releases-zsync|yrmuq|yoin|latest|yoin-x86_64.AppImage.zsync"
-ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" -u "$UPDATE" "$APPDIR" "$OUT"
+SUM="$OUT.sha256"
+rm -f "$OUT" "$OUT.zsync" "$SUM"
+cd "$DIST"
+case "$channel" in
+    stable) UPDATE="gh-releases-zsync|yrmuq|yoin|latest|yoin-x86_64.AppImage.zsync" ;;
+    prerelease)
+        version=$(sed -n 's/^version = "\([0-9][0-9]*\.[0-9][0-9]*\.[1-9][0-9]*\)"$/\1/p' "$ROOT/Cargo.toml")
+        test -n "$version"
+        UPDATE="zsync|https://yrmuq.github.io/yoin/appimage/prerelease/yoin-x86_64.AppImage.zsync"
+        ;;
+    test) UPDATE= ;;
+esac
+if [ -n "$UPDATE" ]; then
+    ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" -u "$UPDATE" "$APPDIR" "$OUT"
+    sh "$ROOT/packaging/release/tool.sh" embedded "$OUT" "$UPDATE"
+    test -s "$OUT.zsync"
+    size="$(wc -c < "$OUT" | tr -d ' ')"
+    digest="$(sha1sum "$OUT" | cut -d ' ' -f 1)"
+    header="$(LC_ALL=C sed '/^$/q' "$OUT.zsync")"
+    printf '%s\n' "$header" | grep -Fx "Filename: $(basename "$OUT")"
+    printf '%s\n' "$header" | grep -Fx "Length: $size"
+    printf '%s\n' "$header" | grep -Fx "SHA-1: $digest"
+    sha256sum "$(basename "$OUT")" "$(basename "$OUT.zsync")" > "$SUM"
+else
+    ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" "$APPDIR" "$OUT"
+    test ! -e "$OUT.zsync"
+    if LC_ALL=C grep -aFq 'zsync|' "$OUT"; then
+        echo "Test AppImage contains an update target" >&2
+        exit 1
+    fi
+    sha256sum "$(basename "$OUT")" > "$SUM"
+fi
 chmod +x "$OUT"
-echo "checking update information"
-sh "$ROOT/packaging/release/tool.sh" embedded "$OUT" "$UPDATE"
-zsync_file="$(find "$ROOT" "$DIST" -maxdepth 2 -name 'yoin-x86_64.AppImage.zsync' -print -quit)"
-if [ -z "$zsync_file" ]; then
-    echo "zsync file was not written" >&2
-    find "$ROOT" -name '*.zsync' -print >&2
-    exit 1
-fi
-if [ "$zsync_file" != "$OUT.zsync" ]; then
-    mv "$zsync_file" "$OUT.zsync"
-fi
-test -s "$OUT.zsync"
-(
-    cd "$DIST"
-    sha256sum yoin-x86_64.AppImage yoin-x86_64.AppImage.zsync > yoin-x86_64.AppImage.sha256
-)
-echo "wrote $OUT"
-ls -lh "$OUT" "$OUT.zsync" "$BIN"
+sha256sum --check "$(basename "$SUM")"

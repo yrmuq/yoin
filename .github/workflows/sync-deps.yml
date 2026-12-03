@@ -6,6 +6,7 @@
 name: Sync deps
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
 
@@ -15,11 +16,14 @@ permissions:
 jobs:
   sync:
     runs-on: ubuntu-24.04
+    concurrency:
+      group: yoin-deps-write
+      queue: max
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-          ref: deps
+          ref: main
 
       - name: Merge main
         env:
@@ -29,6 +33,7 @@ jobs:
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
           set -eu
-          git fetch origin main
+          git fetch origin main deps
+          git switch --detach origin/deps
           bash packaging/release/merge-ref.sh origin/main
           git push origin HEAD:refs/heads/deps

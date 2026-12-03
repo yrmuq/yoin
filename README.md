@@ -1,6 +1,6 @@
 <div align="center">
 
-  <img src="assets/icon.png" alt="yoin" width="96">
+  <img src="assets/logo.webp" alt="yoin" width="96">
 
   <h1>yoin</h1>
 
@@ -12,11 +12,17 @@
 ---
 
 > [!NOTE]
-> `yoin` is in active development. Behavior can change, bugs may occur, and saved settings may become outdated.
+> `yoin` is in active development. Behavior can change, bugs may occur, and saved settings may become outdated. Use **Reset** in General to restore the default settings.
 
 ---
 
 A native KDE tray program for Home Assistant. It keeps a websocket open, shows up to ten buttons, and receives notifications through the `mobile_app` local push channel. The windows are `slint`. There is no browser engine.
+
+<p align="center">
+  <img src="assets/screenshot.webp" alt="screenshot" width="59%">
+</p>
+
+---
 
 ## Features
 
@@ -25,10 +31,10 @@ A native KDE tray program for Home Assistant. It keeps a websocket open, shows u
 - Optional start with the Plasma session.
 - Settings, the token, and the button list stay in `~/.config/yoin/config.json` (`0600`).
 
-## Controls & Shortcuts
+---
 
 <details>
-<summary>Controls</summary>
+<summary><h2>Controls & Shortcuts</h2></summary>
 
 | Input | Action |
 | :--- | :--- |
@@ -58,9 +64,14 @@ A notification uses the device name from Settings. `Fedora` is `notify.mobile_ap
 | `AppImage` | ✅ | ❌ |
 | `Flatpak` | ❌ | ❌ |
 
+| Format | Native Wayland | Native X11 |
+| :--- | :---: | :---: |
+| `AppImage` | Unverified | Unverified |
+| `Flatpak` | ❌ | ❌ |
+
 ### Release Scheme
 
-Stable releases are `X.Y.0`. A version `X.Y.Z` with `Z` greater than 0 is an automatic dependency-update prerelease. See the [latest stable release](https://github.com/yrmuq/yoin/releases/latest) and [all releases](https://github.com/yrmuq/yoin/releases).
+Stable releases are `X.Y.0`. Versions `X.Y.Z` with `Z` greater than 0 are dependency-update prereleases. The weekly prerelease includes dependency changes available by Friday 20:00 Moscow time (17:00 UTC) and is skipped when there are none. See the [latest stable release](https://github.com/yrmuq/yoin/releases/latest) and [all releases](https://github.com/yrmuq/yoin/releases).
 
 ### AppImage
 
@@ -68,7 +79,9 @@ Stable releases are `X.Y.0`. A version `X.Y.Z` with `Z` greater than 0 is an aut
 
 Download the latest stable `.AppImage` from the [latest release](https://github.com/yrmuq/yoin/releases/latest). Other builds are on the [releases page](https://github.com/yrmuq/yoin/releases).
 
-Install and update it with [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever). The `.AppImage` contains the update information, and the `.zsync` file beside it is used for a smaller download. Import only the `.AppImage`. Do not open the `.zsync` file. Gear Lever checks for updates; this does not by itself update the program while you are not using it.
+Use [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate the AppImage and check for updates. Import only the `.AppImage`. Release AppImages point to a companion `.zsync` file with the download and checksum information.
+
+Stable installations follow newer stable releases. Prereleases built with the update index follow the highest newer published version for their architecture, including stable releases. After updating to stable, subsequent checks follow stable releases. Development drafts and test packages are standalone downloads.
 
 ### Flatpak
 

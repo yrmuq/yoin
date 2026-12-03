@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Verify the packaged AppImage
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  native-sessions:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.artifact }}
+          path: dist
+      - name: Open the checksummed AppImage in clean native sessions
+        run: |
+          set -eu
+          (cd dist && sha256sum --strict --check yoin-x86_64.AppImage.sha256)
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends weston xvfb xfonts-base x11-utils dbus-daemon libgl1-mesa-dri
+          chmod +x dist/yoin-x86_64.AppImage
+          sh packaging/appimage/check-session.sh

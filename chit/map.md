@@ -19,14 +19,19 @@ Read only the row the task needs.
 - `languages/` — `English.ini` and `Russian.ini`.
 
 ## Packaging
-- `packaging/appimage/build.sh` — builds the x86_64 AppImage, its `.zsync`, and the checksum, and pins `appimagetool`.
+- `packaging/appimage/build.sh` — builds the x86_64 AppImage and checksum, selects stable or prerelease update metadata and pins `appimagetool`.
+- `packaging/release/appimage-index.py`, `.github/workflows/appimage-updates.yml` — generate the Gear Lever prerelease update index from published AppImage pairs and deploy it to GitHub Pages.
 - `.github/workflows/appimage.yml` — manual image build. It does not publish a release.
 - `.github/workflows/release.yml` — a merge commit from `dev` into `main` raises Y, publishes `X.Y.0`, and merges that version back into `dev`.
 - `.github/workflows/dev.yml` — every push to `dev` updates the draft. It does not take a version number or create a tag.
-- `.github/workflows/deps.yml` — Dependabot prerelease on `deps`. It does not change `main`.
-- `.github/workflows/pins.yml` — `appimagetool` pin, Friday 09:00 UTC. Same prerelease path, not `main`.
+- `.github/workflows/deps.yml`, `.github/workflows/dependency-build.yml` — route Dependabot PRs, then test and scan the exact candidate before merging into `deps`.
+- `.github/workflows/weekly-prerelease.yml`, `packaging/release/weekly-plan.py` — reserve the Friday cutoff SHA and version, then test, build and publish the weekly AppImage from that source.
+- `.github/workflows/pins.yml` — appimagetool and Trivy pin PRs into `deps`, Friday 09:00 UTC.
+- `packaging/security/`, `.github/workflows/security.yml` — isolated Trivy scans of both Cargo projects, fix proposals into `deps` and evidence for the fresh release gate in `.github/workflows/dev.yml`.
 - `.github/workflows/sync-deps.yml` — on a push to `main`, updates `deps` from `main` and keeps commits that exist only on `deps`.
-- `packaging/release/` — version bump and notes. Not the program. The commands are Rust, in `packaging/tools`.
+- `packaging/release/` — versioning, draft and release publication, Dependabot routing, and dependency branch synchronization.
+- `packaging/appimage/check-session.sh` — opens the AppImage with a fresh profile in native X11 and Wayland and checks its D-Bus tray item.
+- `packaging/flatpak/build-test.sh` — builds the optional x86_64 Flatpak development bundle.
 
 ## Libraries
 - `slint` — the windows. FemtoVG draws them.

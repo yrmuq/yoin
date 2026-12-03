@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Build and verify dependency updates
+run-name: Dependency PR #${{ inputs.number }} / ${{ inputs.head }}
+on:
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Pull request number
+        type: string
+        required: true
+      head:
+        description: Exact pull request head
+        type: string
+        required: true
+      original:
+        description: Original Dependabot security PR
+        type: string
+      fixes:
+        description: Vulnerabilities this candidate must fix, as JSON
+        type: string
+
+permissions: {}
+concurrency:
+  group: yoin-deps-write
+  queue: max
+
+env:
+  GIT_AUTHOR_NAME: github-actions[bot]
+  GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+  GIT_COMMITTER_NAME: github-actions[bot]
+  GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      tree: ${{ steps.plan.outputs.tree }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.number }}
+          PR_HEAD: ${{ inputs.head }}
+        run: sh packaging/release/plan-dependency.sh "$RUNNER_TEMP/plan"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dependency-plan
+          path: ${{ runner.temp }}/plan
+          if-no-files-found: error
+
+  build:
+    needs: plan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dependency-plan
+          path: ${{ runner.temp }}/plan
+      - name: Open the planned source
+        env:
+          CANDIDATE_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          git clone "$RUNNER_TEMP/plan/candidate.bundle" candidate
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: ./.github/actions/build-setup
+        with:
+          directory: candidate
+          cache-scope: dependency-candidate
+      - name: Test the planned source
+        working-directory: candidate
+        run: sh packaging/check.sh
+
+  scan:
+    needs: plan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dependency-plan
+          path: ${{ runner.temp }}/plan
+      - name: Scan the planned source
+        env:
+          CANDIDATE_SHA: ${{ needs.plan.outputs.sha }}
+          FIXES: ${{ inputs.fixes }}
+        run: |
+          git clone "$RUNNER_TEMP/plan/candidate.bundle" candidate
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA"
+          sh packaging/security/scan.sh candidate "$CANDIDATE_SHA" "$RUNNER_TEMP/scan"
+          python3 packaging/security/check-fixes.py "$RUNNER_TEMP/scan/report.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: dependency-scan
+          path: ${{ runner.temp }}/scan
+          if-no-files-found: ignore
+
+  merge:
+    needs: [plan, build, scan]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Merge the verified dependency update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.number }}
+          PR_HEAD: ${{ inputs.head }}
+          CHECKED_BASE: ${{ needs.plan.outputs.base }}
+          CHECKED_TREE: ${{ needs.plan.outputs.tree }}
+        run: sh packaging/release/merge-dependency.sh
+      - name: Verify the original security PR
+        if: inputs.original != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.original }}
+          DEPENDABOT_ALERTS_TOKEN: ${{ secrets.DEPENDABOT_ALERTS_TOKEN }}
+        run: python3 packaging/release/dependabot-main.py --verify-only

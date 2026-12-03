@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Scan dependency branch
+on:
+  schedule:
+    - cron: "0 9 * * 5"
+  workflow_dispatch:
+    inputs:
+      apply_fixes:
+        description: Create or reuse dependency PRs for verified Cargo fixes
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: yoin-trivy-deps
+  queue: max
+
+jobs:
+  scan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.scan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: deps
+          path: scan-source
+          persist-credentials: false
+      - name: Scan the current deps commit
+        id: scan
+        run: |
+          sha=$(git -C scan-source rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          sh packaging/security/scan.sh scan-source "$sha" "$RUNNER_TEMP/scan"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: trivy-deps
+          path: ${{ runner.temp }}/scan
+          if-no-files-found: ignore
+
+  update:
+    needs: scan
+    if: github.event_name == 'schedule' || inputs.apply_fixes
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    concurrency:
+      group: yoin-deps-write
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: deps
+          path: deps-source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: trivy-deps
+          path: ${{ runner.temp }}/scan
+      - name: Verify the scan and prepare dependency PRs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCANNED_SHA: ${{ needs.scan.outputs.sha }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          rustup default stable
+          gh auth setup-git
+          python3 packaging/security/update-deps.py deps-source "$RUNNER_TEMP/scan/report.json"
