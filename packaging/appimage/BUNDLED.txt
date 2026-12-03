@@ -9,6 +9,6 @@ statically, including the tray (ksni) and the windows (slint, FemtoVG
 OpenGL). Qt, PySide, and CPython are not in this image.
 
 Shared libraries copied next to the binary are listed in LIBS.txt. They
-keep their own licenses. The image includes the Wayland and X11 clients,
-keyboard handling and font discovery. The host supplies glibc and the
-OpenGL/EGL loader and drivers for its graphics hardware.
+keep their own licenses. The image includes X11 client and keyboard
+libraries. The host supplies Wayland and Fontconfig and their system
+configuration, glibc, and the OpenGL/EGL loader and graphics drivers.
