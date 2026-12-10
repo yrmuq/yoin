@@ -85,7 +85,13 @@ def fix(item, prs, sha):
         if git("rev-parse", "FETCH_HEAD") != head:
             continue
         blob = subprocess.run(["git", "show", f"{head}:{target}"], capture_output=True, text=True)
-        if blob.returncode or not covered(blob.stdout, item, fixes):
+        if blob.returncode:
+            continue
+        try:
+            has_fix = covered(blob.stdout, item, fixes)
+        except (KeyError, TypeError, tomllib.TOMLDecodeError):
+            continue
+        if not has_fix:
             continue
         print(f'{advisory}: reused PR #{pr["number"]}')
         if pr["trusted"] and pr["headRefName"].startswith("automation/trivy-minor-"):
