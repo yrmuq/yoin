@@ -1,6 +1,5 @@
 # Copyright (C) 2026 yrmuq
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Not published. Flatpak waits until 1.0. The pre-release build is the AppImage.
 id: io.github.yrmuq.yoin
 runtime: org.kde.Platform
 runtime-version: "6.11"

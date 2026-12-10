@@ -25,7 +25,7 @@ Read only the row the task needs.
 - `.github/workflows/dev.yml` — classifies pushes to `dev` and runs the draft build when program files change.
 - `.github/workflows/dependency-route.yml`, `.github/workflows/dependency-build.yml` — classify Dependabot updates, then test and scan the exact eligible candidate before merging into `main`.
 - `.github/workflows/weekly-stable.yml`, `.github/scripts/weekly-plan.py` — allocate a stable patch from the exact Friday cutoff on `main` when program files have changed since the latest stable release.
-- `.github/workflows/build-stable.yml`, `.github/workflows/publish-stable.yml` — build, verify and publish feature and patch releases through the same AppImage pipeline.
+- `.github/workflows/build-stable.yml`, `.github/workflows/publish-stable.yml` — build AppImage and Flatpak from the same versioned source tree for feature and patch releases, then publish the verified AppImage.
 - `.github/workflows/pins.yml` — verify runner, smoke-test, Flatpak and appimagetool pins and propose updates to `main`.
 - `.github/workflows/trivy.yml` — read-only Trivy scans for PRs, exact dependency candidates and the fresh dev release gate.
 - `.github/workflows/trivy-scheduled.yml` — Friday 09:00 UTC Trivy scan of `main`, fix proposals and expired or obsolete waiver cleanup PRs.
@@ -33,7 +33,7 @@ Read only the row the task needs.
 - `.github/workflows/sync-dev.yml` — integrates the current `main` into `dev` and stops on a conflict.
 - `packaging/release/` — version files, dependency candidate verification, and draft and stable publication.
 - `packaging/appimage/check-session.sh`, `.github/workflows/check-appimage.yml` — verify AppImage contents and open the package with a fresh profile in native X11 and Wayland on Ubuntu and Fedora.
-- `packaging/flatpak/build-test.sh` — builds the optional x86_64 Flatpak development bundle.
+- `packaging/flatpak/build.sh` — builds the x86_64 Flatpak bundle from the prepared release tree or the committed development source.
 
 ## Libraries
 - `slint` — the windows. FemtoVG draws them.
