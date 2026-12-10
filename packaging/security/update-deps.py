@@ -50,7 +50,7 @@ def cleanup_waivers(summary, prs):
     tree = git("write-tree")
     branch = f"automation/trivy-waivers-{tree[:16]}"
     for pr in prs:
-        if pr["baseRefName"] == "main" and pr["headRefName"] == branch:
+        if pr["baseRefName"] == "main" and pr["headRefName"] == branch and pr["trusted"]:
             queue(pr["number"], pr["headRefOid"])
             return
     if git("ls-remote", "origin", f"refs/heads/{branch}"):
@@ -84,10 +84,11 @@ def fix(item, prs, sha):
         git("fetch", "origin", f'refs/pull/{int(pr["number"])}/head')
         if git("rev-parse", "FETCH_HEAD") != head:
             continue
-        if not covered(git("show", f"{head}:{target}"), item, fixes):
+        blob = subprocess.run(["git", "show", f"{head}:{target}"], capture_output=True, text=True)
+        if blob.returncode or not covered(blob.stdout, item, fixes):
             continue
         print(f'{advisory}: reused PR #{pr["number"]}')
-        if pr["headRefName"].startswith("automation/trivy-minor-"):
+        if pr["trusted"] and pr["headRefName"].startswith("automation/trivy-minor-"):
             queue(pr["number"], head, item)
         return
     label = hashlib.sha256(f"{target}:{package}:{installed}:{advisory}".encode()).hexdigest()[:16]
@@ -152,9 +153,12 @@ def main():
         raise ValueError("main moved after the scan")
     pages = gh("api", "--paginate", f'repos/{os.environ["GITHUB_REPOSITORY"]}/pulls?state=open&per_page=100')
     prs = json.loads(subprocess.check_output(["jq", "-s", "add"], input=pages, text=True))
-    prs = [{"number": pr["number"], "headRefOid": pr["head"]["sha"], "baseRefName": pr["base"]["ref"], "headRefName": pr["head"]["ref"]}
-           for pr in prs if pr["head"]["repo"] and pr["head"]["repo"]["full_name"] == os.environ["GITHUB_REPOSITORY"]
-           and pr["user"]["login"] in {"dependabot[bot]", "github-actions[bot]"} and not pr["draft"]]
+    prs = [
+        {"number": pr["number"], "headRefOid": pr["head"]["sha"], "baseRefName": pr["base"]["ref"],
+         "headRefName": pr["head"]["ref"], "trusted": not pr["draft"] and
+         pr["user"]["login"] == "github-actions[bot]" and pr["head"]["repo"]["full_name"] == os.environ["GITHUB_REPOSITORY"]}
+        for pr in prs if pr["head"]["repo"]
+    ]
     failures = []
     try:
         cleanup_waivers(summary, prs)

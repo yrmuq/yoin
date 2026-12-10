@@ -18,6 +18,10 @@ on:
       fixes:
         description: Vulnerabilities this candidate must fix, as JSON
         type: string
+      attempt:
+        description: Verification attempt after a main-branch change
+        type: number
+        default: 1
 
 permissions: {}
 concurrency:
@@ -122,14 +126,29 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Merge the verified dependency update
+        id: merge
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.number }}
           PR_HEAD: ${{ inputs.head }}
+          UPDATE_TYPE: ${{ inputs.update_type }}
+          FIXES: ${{ inputs.fixes }}
+          ATTEMPT: ${{ inputs.attempt }}
           CHECKED_BASE: ${{ needs.plan.outputs.base }}
           CHECKED_TREE: ${{ needs.plan.outputs.tree }}
-        run: sh packaging/release/merge-dependency.sh
+        run: |
+          if sh packaging/release/merge-dependency.sh; then
+            echo 'merged=true' >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            if [ "$status" -ne 75 ] || [ "$ATTEMPT" -ge 3 ]; then exit "$status"; fi
+            jq -n --arg number "$PR_NUMBER" --arg head "$PR_HEAD" --arg update_type "$UPDATE_TYPE" \
+              --arg fixes "$FIXES" --argjson attempt "$((ATTEMPT + 1))" \
+              '{number:$number, head:$head, update_type:$update_type, fixes:$fixes, attempt:$attempt}' |
+              gh workflow run dependency-build.yml --repo "$GITHUB_REPOSITORY" --ref main --json
+          fi
       - name: Sync the merged main into dev
+        if: steps.merge.outputs.merged == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run sync-dev.yml --repo "$GITHUB_REPOSITORY" --ref main
