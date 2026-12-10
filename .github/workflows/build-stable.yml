@@ -100,3 +100,22 @@ jobs:
     uses: ./.github/workflows/check-appimage.yml
     with:
       artifact: release-appimage
+
+  verify-flatpak:
+    needs: build
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-flatpak
+          path: dist
+      - name: Verify the signed Flatpak install, update and native sessions
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak ostree weston xvfb xfonts-base x11-utils \
+            dbus-daemon libegl-mesa0 libgl1-mesa-dri libglx-mesa0
+          (cd dist && sha256sum --strict -c yoin-x86_64.flatpak.sha256)
+          sh packaging/flatpak/verify-release.sh dist/yoin-x86_64.flatpak

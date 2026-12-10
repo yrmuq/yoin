@@ -65,6 +65,8 @@ jobs:
     permissions:
       contents: write
       actions: write
+      pages: write
+      id-token: write
     uses: ./.github/workflows/publish-stable.yml
     with:
       source: ${{ github.sha }}

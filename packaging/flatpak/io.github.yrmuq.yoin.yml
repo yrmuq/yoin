@@ -31,6 +31,7 @@ modules:
       - cp -a languages /app/share/yoin/languages
       - install -Dm644 assets/icon.png /app/share/icons/hicolor/256x256/apps/io.github.yrmuq.yoin.png
       - install -Dm644 packaging/flatpak/io.github.yrmuq.yoin.desktop /app/share/applications/io.github.yrmuq.yoin.desktop
+      - install -Dm644 packaging/flatpak/io.github.yrmuq.yoin.metainfo.xml /app/share/metainfo/io.github.yrmuq.yoin.metainfo.xml
       - install -Dm755 packaging/flatpak/yoin-run /app/bin/yoin
     sources:
       - type: dir
