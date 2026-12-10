@@ -5,10 +5,11 @@
 set -eu
 
 channel="${1:-test}"
-case "$channel" in stable|prerelease|test) ;; *) echo "Unknown AppImage channel: $channel" >&2; exit 2 ;; esac
+case "$channel" in stable|test) ;; *) echo "Unknown AppImage channel: $channel" >&2; exit 2 ;; esac
 
 ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
 PACK="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+. "$PACK/host-libraries.sh"
 WORK="$PACK/build"
 CACHE="$WORK/cache"
 APPDIR="$WORK/AppDir"
@@ -70,12 +71,7 @@ copy_library() (
     lib="$1"
     [ -f "$lib" ] || exit 1
     base="$(basename "$lib")"
-    case "$base" in
-        libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*|libutil.so*|ld-linux*) exit 0 ;;
-        libGL.so*|libEGL.so*|libGLdispatch.so*|libGLX.so*|libOpenGL.so*|libGLESv2.so*|libGLX_mesa.so*|libEGL_mesa.so*|libglapi.so*|libdrm.so*|libgbm.so*|libgallium*.so*) exit 0 ;;
-        # Keep the host Mesa and font configuration matched to their libraries.
-        libwayland-*.so*|libfontconfig.so*) exit 0 ;;
-    esac
+    if appimage_host_library "$base"; then exit 0; fi
     cp -L "$lib" "$APPDIR/usr/lib/$base"
 )
 linked_libraries() {
@@ -111,11 +107,6 @@ rm -f "$OUT" "$OUT.zsync" "$SUM"
 cd "$DIST"
 case "$channel" in
     stable) UPDATE="gh-releases-zsync|yrmuq|yoin|latest|yoin-x86_64.AppImage.zsync" ;;
-    prerelease)
-        version=$(sed -n 's/^version = "\([0-9][0-9]*\.[0-9][0-9]*\.[1-9][0-9]*\)"$/\1/p' "$ROOT/Cargo.toml")
-        test -n "$version"
-        UPDATE="zsync|https://yrmuq.github.io/yoin/appimage/prerelease/yoin-x86_64.AppImage.zsync"
-        ;;
     test) UPDATE= ;;
 esac
 if [ -n "$UPDATE" ]; then

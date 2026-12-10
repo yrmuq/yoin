@@ -3,7 +3,7 @@
 # Not published. Flatpak waits until 1.0. The pre-release build is the AppImage.
 id: io.github.yrmuq.yoin
 runtime: org.kde.Platform
-runtime-version: "6.8"
+runtime-version: "6.11"
 sdk: org.kde.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable

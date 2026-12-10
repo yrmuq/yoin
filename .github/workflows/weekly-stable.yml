@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Weekly stable patch release
+on:
+  schedule:
+    - cron: "0 17 * * 5"
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: yoin-stable-release
+  queue: max
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      source: ${{ steps.plan.outputs.source }}
+      version: ${{ steps.plan.outputs.version }}
+      previous: ${{ steps.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW: ${{ github.event_name == 'workflow_dispatch' }}
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          gh auth setup-git
+          python3 -B .github/scripts/weekly-plan.py
+
+  build:
+    needs: plan
+    if: github.event_name == 'schedule' && needs.plan.outputs.version != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-stable.yml
+    with:
+      source: ${{ needs.plan.outputs.source }}
+      version: ${{ needs.plan.outputs.version }}
+      previous: ${{ needs.plan.outputs.previous }}
+      weekly: true
+
+  publish:
+    needs: [plan, build]
+    permissions:
+      contents: write
+      actions: write
+    uses: ./.github/workflows/publish-stable.yml
+    with:
+      source: ${{ needs.plan.outputs.source }}
+      version: ${{ needs.plan.outputs.version }}
+      previous: ${{ needs.plan.outputs.previous }}
+      tree: ${{ needs.build.outputs.tree }}

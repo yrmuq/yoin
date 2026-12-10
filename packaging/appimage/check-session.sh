@@ -2,19 +2,31 @@
 # Test first launch with a private bus and empty settings in each native session.
 set -eu
 if [ "${1:-}" != in-session ]; then
+    mode=all
+    if [ "${1:-}" = --contents-only ]; then
+        mode=contents
+        shift
+    fi
     image="$(realpath "${1:-dist/yoin-x86_64.AppImage}")"
+    . "$(dirname "$0")/host-libraries.sh"
     contents="$(mktemp -d)"
     trap 'rm -rf "$contents"' EXIT
-    (cd "$contents" && "$image" --appimage-extract 'usr/lib/*' >/dev/null)
+    (cd "$contents" && "$image" --appimage-extract >/dev/null)
     if [ ! -d "$contents/squashfs-root/usr/lib" ]; then
         echo "[YOIN-E007] Could not inspect the AppImage library directory." >&2
         exit 1
     fi
-    forbidden="$(find "$contents/squashfs-root/usr/lib" \( -name 'libwayland-*.so*' -o -name 'libfontconfig.so*' \) -print)"
+    find "$contents/squashfs-root" \( -type f -o -type l \) -name '*.so*' > "$contents/libraries"
+    forbidden="$(
+        while IFS= read -r library; do
+            if appimage_host_library "${library##*/}"; then printf '%s\n' "$library"; fi
+        done < "$contents/libraries"
+    )"
     if [ -n "$forbidden" ]; then
-        printf '[YOIN-E008] The AppImage bundles host Wayland or Fontconfig libraries:\n%s\n' "$forbidden" >&2
+        printf '[YOIN-E008] The AppImage bundles libraries reserved for the host:\n%s\n' "$forbidden" >&2
         exit 1
     fi
+    if [ "$mode" = contents ]; then exit 0; fi
     for backend in x11 wayland; do
         dbus-run-session -- sh "$0" in-session "$backend" "$image"
     done
@@ -34,6 +46,7 @@ trap cleanup EXIT
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XAUTHORITY
 export XDG_RUNTIME_DIR="$root/runtime" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_CACHE_HOME="$root/cache"
 export XDG_SESSION_TYPE="$backend" LIBGL_ALWAYS_SOFTWARE=1 APPIMAGE_EXTRACT_AND_RUN=1
+export MESA_SHADER_CACHE_DISABLE=true
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 case "$backend" in
     x11)

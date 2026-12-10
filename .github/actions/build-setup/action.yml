@@ -15,6 +15,11 @@ runs:
       run: |
         rustup default stable
         echo "version=$(rustc -Vv | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+    - id: os
+      shell: bash
+      run: |
+        . /etc/os-release
+        echo "version=$ID-$VERSION_ID" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: |
@@ -23,7 +28,7 @@ runs:
           ${{ inputs.directory }}/target
           ${{ inputs.directory }}/packaging/tools/target
           ${{ inputs.directory }}/packaging/appimage/build/cache
-        key: yoin-ubuntu24.04-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-scope }}-${{ steps.rust.outputs.version }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.directory), format('{0}/packaging/tools/Cargo.lock', inputs.directory)) }}
+        key: yoin-${{ steps.os.outputs.version }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-scope }}-${{ steps.rust.outputs.version }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.directory), format('{0}/packaging/tools/Cargo.lock', inputs.directory)) }}
     - name: Install build libraries
       shell: bash
       run: |

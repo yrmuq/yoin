@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tomllib
-from report import LOCKS, finding_key, released_fixes
+from report import LOCKS, finding_key, released_fixes, version
 from waivers import prune_waivers, read_waivers, write_waivers
 
 
@@ -50,7 +50,7 @@ def cleanup_waivers(summary, prs):
     tree = git("write-tree")
     branch = f"automation/trivy-waivers-{tree[:16]}"
     for pr in prs:
-        if pr["baseRefName"] == "deps" and pr["headRefName"] == branch:
+        if pr["baseRefName"] == "main" and pr["headRefName"] == branch:
             queue(pr["number"], pr["headRefOid"])
             return
     if git("ls-remote", "origin", f"refs/heads/{branch}"):
@@ -62,7 +62,7 @@ def cleanup_waivers(summary, prs):
         git("commit", "-m", title)
         git("push", "origin", f"HEAD:refs/heads/{branch}")
         head = git("rev-parse", "HEAD")
-    url = gh("pr", "create", "--base", "deps", "--head", branch, "--title", title,
+    url = gh("pr", "create", "--base", "main", "--head", branch, "--title", title,
              "--body", f'Remove waivers expired or absent from the complete Trivy report for {summary["sha"]}.')
     queue(int(url.rsplit("/", 1)[1]), head)
     print(url)
@@ -79,7 +79,7 @@ def fix(item, prs, sha):
         return
     for pr in prs:
         head = pr["headRefOid"]
-        if pr["baseRefName"] not in {"deps", "main"}:
+        if pr["baseRefName"] != "main":
             continue
         git("fetch", "origin", f'refs/pull/{int(pr["number"])}/head')
         if git("rev-parse", "FETCH_HEAD") != head:
@@ -87,12 +87,16 @@ def fix(item, prs, sha):
         if not covered(git("show", f"{head}:{target}"), item, fixes):
             continue
         print(f'{advisory}: reused PR #{pr["number"]}')
-        if pr["baseRefName"] == "deps":
+        if pr["headRefName"].startswith("automation/trivy-minor-"):
             queue(pr["number"], head, item)
         return
     label = hashlib.sha256(f"{target}:{package}:{installed}:{advisory}".encode()).hexdigest()[:16]
-    branch = f"automation/trivy-{label}"
-    if git("ls-remote", "origin", f"refs/heads/{branch}"):
+    branches = [f"automation/trivy-{kind}-{label}" for kind in ("minor", "major")]
+    existing = [branch for branch in branches if git("ls-remote", "origin", f"refs/heads/{branch}")]
+    if existing:
+        if len(existing) != 1:
+            raise ValueError(f"{advisory} has multiple pending fix branches")
+        branch = existing[0]
         git("fetch", "origin", f"refs/heads/{branch}")
         git("switch", "--detach", "FETCH_HEAD")
         if not covered(Path(target).read_text(), item, fixes):
@@ -119,13 +123,20 @@ def fix(item, prs, sha):
             git("restore", "--", target, str(manifest))
         else:
             raise ValueError(f"Cargo could not resolve {advisory} to a released fix")
+        installed_major = version(installed)[0]
+        changed = versions(Path(target).read_text(), package) & set(fixes)
+        major = any(version(fixed)[0] != installed_major for fixed in changed)
+        branch = branches[int(major)]
         git("add", target, str(manifest))
         git("commit", "-m", f"Fix {package} advisory {advisory}")
         git("push", "origin", f"HEAD:refs/heads/{branch}")
     head = git("rev-parse", "HEAD")
-    url = gh("pr", "create", "--base", "deps", "--head", branch, "--title", f"Fix {package} advisory {advisory}",
-             "--body", f"Trivy reported {advisory} in {target} at {sha}. The merged candidate must pass a fresh scan.")
-    queue(int(url.rsplit("/", 1)[1]), head, item)
+    review = branch.startswith("automation/trivy-major-")
+    reason = "This major upgrade requires manual approval." if review else "The candidate must pass a fresh scan."
+    url = gh("pr", "create", "--base", "main", "--head", branch, "--title", f"Fix {package} advisory {advisory}",
+             "--body", f"Trivy reported {advisory} in {target} at {sha}. {reason}")
+    if not review:
+        queue(int(url.rsplit("/", 1)[1]), head, item)
     print(url)
 
 
@@ -135,10 +146,10 @@ def main():
     sha = os.environ["SCANNED_SHA"]
     age = dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(summary["scanned_at"])
     if summary["sha"] != sha or summary["targets"] != sorted(LOCKS) or not dt.timedelta() <= age < dt.timedelta(hours=2):
-        raise ValueError("Missing or stale scan for the expected deps commit")
+        raise ValueError("Missing or stale scan for the expected main commit")
     os.chdir(directory)
     if git("rev-parse", "HEAD") != sha:
-        raise ValueError("deps moved after the scan")
+        raise ValueError("main moved after the scan")
     prs = [pr for page in json.loads(gh("api", "--paginate", "--slurp",
                                       f'repos/{os.environ["GITHUB_REPOSITORY"]}/pulls?state=open&per_page=100'))
            for pr in page]
@@ -161,6 +172,7 @@ def main():
         except (ValueError, subprocess.CalledProcessError) as error:
             failures.append(str(error))
         finally:
+            git("reset", "--hard", "HEAD")
             git("switch", "--detach", sha)
     if failures:
         raise SystemExit("\n".join(failures))

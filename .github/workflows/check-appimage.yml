@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  native-sessions:
-    runs-on: ubuntu-24.04
+  contents:
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -21,12 +21,47 @@ jobs:
         with:
           name: ${{ inputs.artifact }}
           path: dist
-      - name: Open the checksummed AppImage in clean native sessions
-        run: |
-          set -eu
+      - run: |
           (cd dist && sha256sum --strict --check yoin-x86_64.AppImage.sha256)
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends weston xvfb xfonts-base x11-utils dbus-daemon libgl1-mesa-dri \
-            libfontconfig1 libwayland-client0 libwayland-cursor0
           chmod +x dist/yoin-x86_64.AppImage
-          sh packaging/appimage/check-session.sh
+          sh packaging/appimage/check-session.sh --contents-only
+
+  native-sessions:
+    needs: contents
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:26.04', 'fedora:45']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.artifact }}
+          path: dist
+      - name: Open the AppImage in clean native sessions
+        env:
+          TEST_IMAGE: ${{ matrix.image }}
+        run: |
+          chmod +x dist/yoin-x86_64.AppImage
+          docker run --rm -v "$PWD:/work:ro" -w /work "$TEST_IMAGE" sh -ec '
+            . /etc/os-release
+            case "$ID" in
+              ubuntu)
+                apt-get update
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                  weston xvfb xfonts-base x11-utils dbus-daemon systemd libegl-mesa0 \
+                  libgl1-mesa-dri libglx-mesa0 libfontconfig1 libwayland-client0 libwayland-cursor0 \
+                  libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0
+                ;;
+              fedora)
+                dnf install -y /usr/bin/weston /usr/bin/Xvfb /usr/bin/xdpyinfo /usr/bin/xwininfo \
+                  /usr/bin/dbus-run-session /usr/bin/busctl mesa-dri-drivers mesa-libEGL mesa-libGL \
+                  fontconfig dejavu-sans-fonts libX11 libxcb libXcursor libXi libXrandr libxkbcommon-x11
+                ;;
+              *) exit 2 ;;
+            esac
+            sh packaging/appimage/check-session.sh
+          '

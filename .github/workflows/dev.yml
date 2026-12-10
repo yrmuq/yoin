@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 name: Development build
-run-name: Development ${{ github.sha }} / ${{ inputs.release_scan && 'release-scan' || inputs.include_flatpak && 'appimage-flatpak' || 'appimage' }}
+run-name: Development ${{ github.sha }} / ${{ inputs.include_flatpak && 'appimage-flatpak' || 'appimage' }}
 on:
   push:
     branches: [dev]
@@ -10,18 +10,46 @@ on:
         description: Include an x86_64 Flatpak test bundle
         type: boolean
         default: false
-      release_scan:
-        description: Run a fresh Trivy gate on this dev commit before a stable release
-        type: boolean
-        default: false
+      before:
+        description: Previous dev tip when called by the main-to-dev sync
+        type: string
 
 permissions:
   contents: read
 
 jobs:
+  classify:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-26.04
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changes
+        env:
+          BEFORE: ${{ github.event.before || inputs.before }}
+          FLATPAK: ${{ inputs.include_flatpak || false }}
+        run: |
+          set -eu
+          build=true
+          if [ -n "$BEFORE" ] && [ "$FLATPAK" = false ]; then
+            printf '%s\n' "$BEFORE" | grep -Eq '^[0-9a-f]{40}$'
+            git merge-base --is-ancestor "$BEFORE" HEAD
+            git diff --check "$BEFORE" HEAD
+            build="$(python3 -B .github/scripts/program-changes.py "$BEFORE" HEAD --include-version)"
+          fi
+          for script in $(git ls-files 'packaging/*.sh' 'packaging/**/*.sh'); do sh -n "$script"; done
+          python3 -c 'import ast,pathlib; [ast.parse(path.read_text()) for folder in (pathlib.Path(".github/scripts"), pathlib.Path("packaging")) for path in folder.rglob("*.py")]'
+          python3 -B -m unittest discover -s .github/scripts
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   build:
-    if: github.ref == 'refs/heads/dev' && inputs.release_scan != true
-    runs-on: ubuntu-24.04
+    needs: classify
+    if: needs.classify.outputs.build == 'true'
+    runs-on: ubuntu-26.04
     concurrency:
       group: yoin-dev-build-${{ inputs.include_flatpak && 'appimage-flatpak' || 'appimage' }}
       cancel-in-progress: true
@@ -80,7 +108,7 @@ jobs:
   publish:
     needs: [build, verify]
     if: needs.build.outputs.needed == 'true' && needs.verify.result == 'success'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     concurrency:
@@ -98,11 +126,3 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: sh packaging/release/dev-draft.sh
-
-  release-scan:
-    if: github.ref == 'refs/heads/dev' && inputs.release_scan == true
-    permissions:
-      contents: read
-    uses: ./.github/workflows/trivy.yml
-    with:
-      release: true

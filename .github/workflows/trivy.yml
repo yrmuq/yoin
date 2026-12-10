@@ -3,7 +3,7 @@ name: Trivy scan
 run-name: Trivy ${{ github.sha }} / ${{ inputs.release && 'release-scan' || 'scan' }}
 on:
   pull_request:
-    branches: [main, dev, deps]
+    branches: [main, dev]
   workflow_dispatch:
     inputs:
       release:
@@ -16,7 +16,7 @@ on:
         type: boolean
         default: false
       source_ref:
-        description: Dependency branch ref for the scheduled scan
+        description: Main branch ref for the scheduled scan
         type: string
         default: ''
       candidate_sha:
@@ -37,7 +37,7 @@ permissions:
 
 jobs:
   scan:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       sha: ${{ steps.source.outputs.sha }}
     steps:
@@ -69,7 +69,7 @@ jobs:
             sha="$CANDIDATE_SHA"
             test "$(git -C "$repo" rev-parse HEAD)" = "$sha"
           elif [ -n "$SOURCE_REF" ]; then
-            test "$SOURCE_REF" = refs/heads/deps
+            test "$SOURCE_REF" = refs/heads/main
             git fetch --depth=1 origin "$SOURCE_REF"
             sha=$(git rev-parse FETCH_HEAD)
           fi
@@ -94,7 +94,7 @@ jobs:
       - name: Apply approved waivers to the gate and prepare evidence
         env:
           SHA: ${{ steps.source.outputs.sha }}
-          APPLY_WAIVERS: ${{ inputs.release || inputs.source_ref == 'refs/heads/deps' }}
+          APPLY_WAIVERS: ${{ inputs.release || inputs.source_ref == 'refs/heads/main' }}
         run: |
           set -eu
           report="$RUNNER_TEMP/trivy-report"

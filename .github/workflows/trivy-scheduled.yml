@@ -12,7 +12,7 @@ on:
 
 permissions: {}
 concurrency:
-  group: yoin-trivy-deps
+  group: yoin-trivy-scheduled
   queue: max
 
 jobs:
@@ -22,18 +22,18 @@ jobs:
       contents: read
     uses: ./.github/workflows/trivy.yml
     with:
-      source_ref: refs/heads/deps
+      source_ref: refs/heads/main
 
   update:
     needs: scan
     if: github.event_name == 'schedule' || inputs.apply_fixes
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
       pull-requests: write
       actions: write
     concurrency:
-      group: yoin-deps-write
+      group: yoin-dependency-updaters
       queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -41,8 +41,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: deps
-          path: deps-source
+          ref: main
+          path: main-source
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -64,4 +64,4 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends python3-yaml
           }
-          /usr/bin/python3 -B packaging/security/update-deps.py deps-source "$RUNNER_TEMP/trivy-report/report.json"
+          /usr/bin/python3 -B packaging/security/update-deps.py main-source "$RUNNER_TEMP/trivy-report/report.json"

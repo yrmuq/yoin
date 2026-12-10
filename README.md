@@ -71,7 +71,7 @@ A notification uses the device name from Settings. `Fedora` is `notify.mobile_ap
 
 ### Release Scheme
 
-Stable releases are `X.Y.0`. Versions `X.Y.Z` with `Z` greater than 0 are dependency-update prereleases. The weekly prerelease includes dependency changes available by Friday 20:00 Moscow time (17:00 UTC) and is skipped when there are none. See the [latest stable release](https://github.com/yrmuq/yoin/releases/latest) and [all releases](https://github.com/yrmuq/yoin/releases).
+`X.Y.0` releases come from feature development. Versions `X.Y.Z` with `Z` greater than 0 are stable dependency and security patch releases. The weekly release uses the state of `main` at Friday 20:00 Moscow time (17:00 UTC) and is skipped when program files are unchanged since the last stable release. See the [latest stable release](https://github.com/yrmuq/yoin/releases/latest) and [all releases](https://github.com/yrmuq/yoin/releases).
 
 ### AppImage
 
@@ -81,7 +81,7 @@ Download the latest stable `.AppImage` from the [latest release](https://github.
 
 Use [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate the AppImage and check for updates. Import only the `.AppImage`. Release AppImages point to a companion `.zsync` file with the download and checksum information.
 
-Stable installations follow newer stable releases. Prereleases built with the update index follow the highest newer published version for their architecture, including stable releases. After updating to stable, subsequent checks follow stable releases. Development drafts and test packages are standalone downloads.
+Feature and patch releases share the GitHub Latest update channel. Development drafts and test packages are standalone downloads.
 
 ### Flatpak
 

@@ -1,19 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-name: Update build tool pins
+name: Update CI and platform pins
 on:
   schedule:
     - cron: "0 9 * * 5"
   workflow_dispatch:
+    inputs:
+      apply:
+        description: Create or refresh a platform update PR
+        type: boolean
+        default: false
 
 permissions: {}
 concurrency:
-  group: yoin-deps-write
+  group: yoin-dependency-updaters
   queue: max
 
 jobs:
   pins:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
       pull-requests: write
@@ -22,12 +27,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: deps
-          path: deps-source
-          persist-credentials: false
-      - name: Propose an updated appimagetool pin
+      - name: Discover and verify current platform pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          python3 -B .github/scripts/platform-pins.py
+          git diff --check
+          git diff --stat
+      - name: Queue a platform update against main
+        if: github.event_name == 'schedule' || inputs.apply
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_AUTHOR_NAME: github-actions[bot]
@@ -36,32 +47,26 @@ jobs:
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
           set -euo pipefail
-          # Let the existing candidate finish before proposing more changes.
-          existing=$(gh pr list --base deps --state open --json number,headRefName,headRefOid \
-            --jq '[.[] | select(.headRefName | startswith("automation/pins-"))][0]')
+          existing=$(gh pr list --base main --state open --json number,headRefName,headRefOid \
+            --jq '[.[] | select(.headRefName | startswith("automation/platform-"))][0]')
           if [ -n "$existing" ] && [ "$existing" != null ]; then
             gh workflow run dependency-build.yml --ref main \
               -f number="$(jq -r .number <<< "$existing")" -f head="$(jq -r .headRefOid <<< "$existing")"
             exit 0
           fi
-          rustup default stable
-          code=0
-          sh packaging/release/pin-tool.sh deps-source/packaging/appimage/build.sh || code=$?
-          if [ "$code" != 0 ] && [ "$code" != 2 ]; then exit "$code"; fi
-          cd deps-source
           if git diff --quiet; then exit 0; fi
-          git add packaging/appimage/build.sh
-          git commit -m "Update the pinned appimagetool"
-          tree=$(git rev-parse 'HEAD^{tree}')
-          branch="automation/pins-${tree:0:16}"
+          git add .github/workflows packaging/flatpak/io.github.yrmuq.yoin.yml packaging/appimage/build.sh
+          tree=$(git write-tree)
+          branch="automation/platform-${tree:0:16}"
           gh auth setup-git
           if [ -n "$(git ls-remote origin "refs/heads/$branch")" ]; then
             git fetch origin "refs/heads/$branch"
             test "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$tree"
             git switch --detach FETCH_HEAD
           else
+            git commit -m "Update CI and platform pins."
             git push origin "HEAD:refs/heads/$branch"
           fi
-          pr=$(gh pr create --base deps --head "$branch" --title "Update the pinned appimagetool" \
-            --body "Refresh the verified appimagetool pin through the dependency build.")
+          pr=$(gh pr create --base main --head "$branch" --title "Update CI and platform pins" \
+            --body "Refresh verified runner, smoke-test, Flatpak runtime and appimagetool pins.")
           gh workflow run dependency-build.yml --ref main -f number="${pr##*/}" -f head="$(git rev-parse HEAD)"

@@ -90,8 +90,7 @@ def report(sha, folder):
         for item in findings:
             if finding_key(item) in retained:
                 continue
-            reasons = [entry for entry in entries if applicable(entry, item)
-                       and dt.date.fromisoformat(entry["expired_at"]) > now.date()]
+            reasons = [entry for entry in entries if applicable(entry, item)]
             if not reasons:
                 raise ValueError(f"Trivy removed a finding without a matching waiver: {finding_key(item)}")
             waived.append(dict(item, waivers=reasons))

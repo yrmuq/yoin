@@ -5,14 +5,16 @@ out=${1:?plan directory}
 case "$PR_NUMBER" in ''|*[!0-9]*) exit 2 ;; esac
 printf '%s\n' "$PR_HEAD" | grep -Eq '^[0-9a-f]{40}$'
 gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
-    jq -e --arg head "$PR_HEAD" --arg repo "$GITHUB_REPOSITORY" '
-        .state == "open" and (.draft | not) and .base.ref == "deps" and
+    jq -e --arg head "$PR_HEAD" --arg repo "$GITHUB_REPOSITORY" --arg update "$UPDATE_TYPE" '
+        .state == "open" and (.draft | not) and .base.ref == "main" and
         .head.sha == $head and .head.repo.full_name == $repo and
-        ((.user.login == "dependabot[bot]" and (.head.ref | startswith("dependabot/"))) or
-         (.user.login == "github-actions[bot]" and (.head.ref | startswith("automation/"))))
+        ((.user.login == "dependabot[bot]" and (.head.ref | startswith("dependabot/")) and
+          ($update == "version-update:semver-patch" or $update == "version-update:semver-minor")) or
+         (.user.login == "github-actions[bot]" and
+          (.head.ref | test("^automation/(platform-|trivy-minor-|trivy-waivers-)"))))
     ' >/dev/null
 mkdir -p "$out"
-git clone --branch deps "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/source"
+git clone --branch main "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/source"
 source="$RUNNER_TEMP/source"
 base=$(git -C "$source" rev-parse HEAD)
 git -C "$source" fetch origin "refs/pull/$PR_NUMBER/head"

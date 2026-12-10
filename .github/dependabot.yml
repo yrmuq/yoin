@@ -2,36 +2,69 @@ version: 2
 updates:
   - package-ecosystem: cargo
     directory: "/"
-    target-branch: deps
     schedule:
       interval: cron
       cronjob: "0 9 * * 5"
-    open-pull-requests-limit: 1
     groups:
-      rust:
-        patterns:
-          - "*"
+      rust-compatible:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+      rust-major:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [major]
+      rust-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+      rust-security-major:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [major]
 
   - package-ecosystem: cargo
     directory: "/packaging/tools"
-    target-branch: deps
     schedule:
       interval: cron
       cronjob: "0 9 * * 5"
-    open-pull-requests-limit: 1
     groups:
-      release-tools:
-        patterns:
-          - "*"
+      release-tools-compatible:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+      release-tools-major:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [major]
+      release-tools-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+      release-tools-security-major:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [major]
 
   - package-ecosystem: github-actions
     directory: "/"
-    target-branch: deps
     schedule:
       interval: cron
       cronjob: "0 9 * * 5"
-    open-pull-requests-limit: 1
     groups:
-      actions:
-        patterns:
-          - "*"
+      actions-compatible:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+      actions-major:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [major]
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+      actions-security-major:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [major]
