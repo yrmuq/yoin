@@ -26,7 +26,7 @@ fi
 mkdir "$work/bundle"
 ostree --repo="$work/bundle" init --mode=archive
 flatpak build-import-bundle "$work/bundle" "$bundle"
-ostree --repo="$work/bundle" checkout "$ref" "$work/app"
+ostree --repo="$work/bundle" checkout --user-mode "$ref" "$work/app"
 if [ "${FLATPAK_UPDATE_FIXTURE:-false}" = true ]; then
     touch "$work/app/files/share/yoin/update-fixture"
 fi
@@ -48,5 +48,4 @@ SuggestRemoteName=yoin
 RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
 GPGKey=$key
 REF
-: > "$site/.nojekyll"
 ostree --repo="$repo" rev-parse "$ref"
