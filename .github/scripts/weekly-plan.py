@@ -12,6 +12,7 @@ from importlib import import_module
 has_program_changes = import_module("program-changes").has_program_changes
 MAIN = "refs/heads/main"
 PREFIX = "weekly-stable/"
+PUBLISHED = "weekly-stable-published/"
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -58,8 +59,11 @@ def git(*args):
 
 
 def gh(path, *, paginate=False):
-    mode = ["--paginate", "--slurp"] if paginate else []
-    data = json.loads(subprocess.check_output(["gh", "api", *mode, path], text=True))
+    mode = ["--paginate"] if paginate else []
+    payload = subprocess.check_output(["gh", "api", *mode, path], text=True)
+    if paginate:
+        payload = subprocess.check_output(["jq", "-s", "."], input=payload, text=True)
+    data = json.loads(payload)
     return [item for page in data for item in page] if paginate else data
 
 
@@ -89,11 +93,12 @@ def main():
     run = gh(f'{repo}/actions/runs/{os.environ["GITHUB_RUN_ID"]}')
     cutoff = cutoff_at(dt.datetime.fromisoformat(run["created_at"]))
     tag = PREFIX + cutoff.date().isoformat()
+    receipt = PUBLISHED + cutoff.date().isoformat()
     preview = os.environ.get("PREVIEW") == "true"
-    source = source_at_cutoff(repo, cutoff)
+    source = git("rev-parse", "HEAD") if preview else source_at_cutoff(repo, cutoff)
     tags = git("tag", "--list").splitlines()
     releases = gh(f"{repo}/releases?per_page=100", paginate=True)
-    if tag in tags:
+    if not preview and tag in tags:
         plan = reservation(tag)
         if plan["source"] != source:
             raise ValueError("The cutoff source no longer matches its allocation record")
@@ -120,17 +125,29 @@ def main():
             git("tag", "-a", tag, source, "-m", json.dumps(plan, sort_keys=True))
             git("push", "origin", f"refs/tags/{tag}:refs/tags/{tag}")
     release_tag = f'v{plan["version"]}'
+    if not preview and receipt in tags:
+        commit = git("rev-parse", f"{receipt}^{{commit}}")
+        if git("rev-parse", f"{commit}^") != plan["source"] or git("show", f"{commit}:VERSION") != plan["version"]:
+            raise ValueError(f"{receipt} does not match the recorded stable release")
+        print(f"{release_tag} was already published")
+        return
     published = next((item for item in releases if item["tag_name"] == release_tag and not item["draft"]), None)
     if published is not None:
         if published["prerelease"] or git("rev-parse", f"{release_tag}^{{commit}}^") != plan["source"]:
             raise ValueError(f"{release_tag} does not match the recorded stable release")
+        if not preview:
+            subprocess.run(["gh", "workflow", "run", "sync-dev.yml", "--ref", "main"], check=True)
+            git("tag", receipt, f"{release_tag}^{{commit}}")
+            git("push", "origin", f"refs/tags/{receipt}:refs/tags/{receipt}")
         print(f"{release_tag} is already published")
         return
-    print(f'{cutoff.isoformat()}: {plan["source"]} selected for {release_tag}')
-    if not preview:
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-            for key, value in plan.items():
-                print(f"{key}={value}", file=output)
+    label = "preview" if preview else cutoff.isoformat()
+    print(f'{label}: {plan["source"]} selected for {release_tag}')
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        for key, value in plan.items():
+            print(f"{key}={value}", file=output)
+        if not preview:
+            print(f"receipt={receipt}", file=output)
 
 
 if __name__ == "__main__":

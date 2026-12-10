@@ -66,7 +66,7 @@ A notification uses the device name from Settings. `Fedora` is `notify.mobile_ap
 
 | Format | Native Wayland | Native X11 |
 | :--- | :---: | :---: |
-| `AppImage` | Unverified | Unverified |
+| `AppImage` | ✅ | ✅ |
 | `Flatpak` | ❌ | ❌ |
 
 ### Release Scheme
@@ -75,7 +75,7 @@ A notification uses the device name from Settings. `Fedora` is `notify.mobile_ap
 
 ### AppImage
 
-`yoin` needs a Plasma session with a StatusNotifier tray. The AppImage uses the host Fontconfig and, in a Wayland session, the host Wayland libraries.
+`yoin` needs a Plasma session with a StatusNotifier tray. The AppImage uses the host graphics, display and Fontconfig libraries.
 
 Download the latest stable `.AppImage` from the [latest release](https://github.com/yrmuq/yoin/releases/latest). Other builds are on the [releases page](https://github.com/yrmuq/yoin/releases).
 

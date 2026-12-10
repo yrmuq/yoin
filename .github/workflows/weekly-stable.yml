@@ -16,13 +16,14 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: write
-      actions: read
+      actions: write
     outputs:
       source: ${{ steps.plan.outputs.source }}
       version: ${{ steps.plan.outputs.version }}
       previous: ${{ steps.plan.outputs.previous }}
+      receipt: ${{ steps.plan.outputs.receipt }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -39,7 +40,7 @@ jobs:
 
   build:
     needs: plan
-    if: github.event_name == 'schedule' && needs.plan.outputs.version != ''
+    if: needs.plan.outputs.version != ''
     permissions:
       contents: read
     uses: ./.github/workflows/build-stable.yml
@@ -51,6 +52,7 @@ jobs:
 
   publish:
     needs: [plan, build]
+    if: github.event_name == 'schedule'
     permissions:
       contents: write
       actions: write
@@ -60,3 +62,4 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
       previous: ${{ needs.plan.outputs.previous }}
       tree: ${{ needs.build.outputs.tree }}
+      receipt: ${{ needs.plan.outputs.receipt }}

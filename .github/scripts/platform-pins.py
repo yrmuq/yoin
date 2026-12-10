@@ -35,7 +35,7 @@ def main():
     fedora_info = json.loads(fetch("https://bodhi.fedoraproject.org/releases/?state=current"))["releases"]
     fedora = str(max(int(item["version"]) for item in fedora_info if re.fullmatch(r"F[0-9]+", item["name"])))
     flatpak_info = command("flatpak", "remote-ls", "--user", "--runtime", "--columns=ref", "flathub")
-    kde = max(re.findall(r"^org\.kde\.Platform/x86_64/([0-9]+\.[0-9]+)$", flatpak_info, re.MULTILINE), key=numeric)
+    kde = max(re.findall(r"^(?:runtime/)?org\.kde\.Platform/x86_64/([0-9]+\.[0-9]+)$", flatpak_info, re.MULTILINE), key=numeric)
     release = json.loads(command("gh", "api", "repos/AppImage/appimagetool/releases/latest"))
     asset, = [asset for asset in release["assets"] if asset["name"] == "appimagetool-x86_64.AppImage"]
     digest = asset["digest"]

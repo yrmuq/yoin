@@ -150,9 +150,8 @@ def main():
     os.chdir(directory)
     if git("rev-parse", "HEAD") != sha:
         raise ValueError("main moved after the scan")
-    prs = [pr for page in json.loads(gh("api", "--paginate", "--slurp",
-                                      f'repos/{os.environ["GITHUB_REPOSITORY"]}/pulls?state=open&per_page=100'))
-           for pr in page]
+    pages = gh("api", "--paginate", f'repos/{os.environ["GITHUB_REPOSITORY"]}/pulls?state=open&per_page=100')
+    prs = json.loads(subprocess.check_output(["jq", "-s", "add"], input=pages, text=True))
     prs = [{"number": pr["number"], "headRefOid": pr["head"]["sha"], "baseRefName": pr["base"]["ref"], "headRefName": pr["head"]["ref"]}
            for pr in prs if pr["head"]["repo"] and pr["head"]["repo"]["full_name"] == os.environ["GITHUB_REPOSITORY"]
            and pr["user"]["login"] in {"dependabot[bot]", "github-actions[bot]"} and not pr["draft"]]

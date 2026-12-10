@@ -24,7 +24,7 @@ jobs:
     outputs:
       build: ${{ steps.changes.outputs.build }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -45,6 +45,12 @@ jobs:
           python3 -c 'import ast,pathlib; [ast.parse(path.read_text()) for folder in (pathlib.Path(".github/scripts"), pathlib.Path("packaging")) for path in folder.rglob("*.py")]'
           python3 -B -m unittest discover -s .github/scripts
           echo "build=$build" >> "$GITHUB_OUTPUT"
+      - name: Validate GitHub Actions for non-program edits
+        if: steps.changes.outputs.build == 'false'
+        run: |
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -no-color \
+            -ignore '^unexpected key "queue" for "concurrency" section' \
+            -ignore '^label "ubuntu-[0-9]+\.04(-arm)?" is unknown'
 
   build:
     needs: classify
@@ -56,7 +62,7 @@ jobs:
     outputs:
       needed: ${{ steps.plan.outputs.needed }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check whether this draft is already current
@@ -86,7 +92,7 @@ jobs:
           sudo apt-get install -y flatpak flatpak-builder
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           sh packaging/flatpak/build-test.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.plan.outputs.needed == 'true'
         with:
           name: development-packages
@@ -115,10 +121,10 @@ jobs:
       group: yoin-release-upload
       queue: max
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: development-packages
           path: dist
