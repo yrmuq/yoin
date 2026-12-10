@@ -47,12 +47,14 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE"
           mkdir "$RUNNER_TEMP/plan"
+          notes="$RUNNER_TEMP/plan/notes.md"
           if [ "$WEEKLY" = true ]; then
             git diff "$PREVIOUS" HEAD -- Cargo.lock packaging/tools/Cargo.lock packaging/appimage |
-              sh packaging/release/tool.sh notes deps > "$RUNNER_TEMP/plan/notes.md"
-          else
+              sh packaging/release/tool.sh notes deps > "$notes" || test "$?" -eq 1
+          fi
+          if [ ! -s "$notes" ]; then
             git log "$PREVIOUS..HEAD" --format='%s' |
-              sh packaging/release/tool.sh notes commits > "$RUNNER_TEMP/plan/notes.md"
+              sh packaging/release/tool.sh notes commits > "$notes"
           fi
           sh packaging/release/version-files.sh "$VERSION"
           git add VERSION Cargo.toml Cargo.lock
@@ -60,6 +62,8 @@ jobs:
           echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"
           sh packaging/check.sh
           sh packaging/appimage/build.sh stable
+          update=$(readelf --string-dump=.upd_info dist/yoin-x86_64.AppImage | sed -n 's/^ *\[ *0\]  //p')
+          test "$update" = 'gh-releases-zsync|yrmuq|yoin|latest|yoin-x86_64.AppImage.zsync'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-appimage

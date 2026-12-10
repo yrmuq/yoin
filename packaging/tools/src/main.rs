@@ -13,8 +13,6 @@ fn main() -> ExitCode {
         "notes" => notes_cmd(&args.next().unwrap_or_default()),
         "bump" => bump_cmd(&args.next().unwrap_or_default(), &args.next().unwrap_or_else(|| ".".into())),
         "embedded" => embedded_cmd(&args.next().unwrap_or_default(), &args.next().unwrap_or_default()),
-        "asset-url" => asset_url_cmd(),
-        "prerelease-tags" => prerelease_tags_cmd(),
         _ => ExitCode::from(2),
     }
 }
@@ -48,25 +46,6 @@ fn embedded_cmd(path: &str, needle: &str) -> ExitCode {
         return ExitCode::from(2);
     }
     if embedded(Path::new(path), needle) { ExitCode::SUCCESS } else { ExitCode::from(1) }
-}
-
-fn asset_url_cmd() -> ExitCode {
-    let data = fs::read_to_string("/dev/stdin").unwrap_or_default();
-    match asset_url(&data) {
-        Some(url) => {
-            println!("{url}");
-            ExitCode::SUCCESS
-        }
-        None => ExitCode::from(1),
-    }
-}
-
-fn prerelease_tags_cmd() -> ExitCode {
-    let data = fs::read_to_string("/dev/stdin").unwrap_or_default();
-    for tag in prerelease_tags(&data) {
-        println!("{tag}");
-    }
-    ExitCode::SUCCESS
 }
 
 fn deps_notes(diff: &str) -> String {
@@ -397,57 +376,6 @@ fn embedded(path: &Path, needle: &str) -> bool {
     false
 }
 
-fn asset_url(json: &str) -> Option<String> {
-    let mut rest = json;
-    while let Some(at) = rest.find("\"browser_download_url\"") {
-        let after = &rest[at + "\"browser_download_url\"".len()..];
-        rest = after;
-        let Some(url) = json_string(after) else { continue };
-        let url = url.replace("\\/", "/");
-        if url.starts_with("https://github.com/AppImage/appimagetool/releases/download/") && url.ends_with("/appimagetool-x86_64.AppImage") {
-            return Some(url);
-        }
-    }
-    None
-}
-
-fn json_string(text: &str) -> Option<String> {
-    let text = text.trim_start().trim_start_matches(':').trim_start();
-    let text = text.strip_prefix('"')?;
-    let mut out = String::new();
-    let mut chars = text.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            if let Some(next) = chars.next() {
-                out.push(next);
-            }
-            continue;
-        }
-        if ch == '"' {
-            return Some(out);
-        }
-        out.push(ch);
-    }
-    None
-}
-
-fn prerelease_tags(json: &str) -> Vec<String> {
-    let mut tags = Vec::new();
-    let mut rest = json;
-    while let Some(at) = rest.find("\"tagName\"") {
-        let after = &rest[at + "\"tagName\"".len()..];
-        rest = after;
-        let Some(tag) = json_string(after) else { continue };
-        let end = after.find("\"tagName\"").unwrap_or(after.len());
-        let window = &after[..end];
-        let marked = window.contains("\"isPrerelease\": true") || window.contains("\"isPrerelease\":true");
-        if marked {
-            tags.push(tag);
-        }
-    }
-    tags
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -513,16 +441,5 @@ diff --git a/packaging/appimage/build.sh b/packaging/appimage/build.sh
         assert!(lock.contains("name = \"slint\"\nversion = \"1.0.0\"\n"));
         assert!(bump_version(&root, "nope").is_err());
         let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn asset_url_and_prerelease_tags() {
-        let json = r#"{"assets":[{"name":"note.txt","browser_download_url":"https://example.com/note"},{"name":"appimagetool-x86_64.AppImage","browser_download_url":"https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"}]}"#;
-        assert_eq!(
-            asset_url(json).as_deref(),
-            Some("https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage")
-        );
-        let releases = r#"[{"tagName":"v0.13.0","isPrerelease":false},{"tagName":"v0.10.1","isPrerelease":true}]"#;
-        assert_eq!(prerelease_tags(releases), vec!["v0.10.1".to_string()]);
     }
 }
