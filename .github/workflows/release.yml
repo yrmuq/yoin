@@ -4,6 +4,12 @@ name: Release
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      retry_merge:
+        description: Full SHA of the failed dev-to-main release merge
+        required: true
+        type: string
 
 permissions: {}
 concurrency:
@@ -12,13 +18,16 @@ concurrency:
 
 jobs:
   preflight:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     permissions:
       contents: read
       actions: read
     outputs:
+      source: ${{ steps.gate.outputs.source }}
       version: ${{ steps.gate.outputs.version }}
       previous: ${{ steps.gate.outputs.previous }}
+      change_base: ${{ steps.gate.outputs.change_base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,10 +39,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
+          RETRY_MERGE: ${{ inputs.retry_merge }}
         run: |
           set -eu
-          test "$(git log -1 --format=%s)" = "Merge branch 'dev'" || exit 0
-          dev="$(git rev-parse --verify HEAD^2 2>/dev/null)" || exit 0
+          source="$GITHUB_SHA"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            printf '%s\n' "$RETRY_MERGE" | grep -Eq '^[0-9a-f]{40}$'
+            git merge-base --is-ancestor "$RETRY_MERGE" "$source"
+            test "$(python3 -B .github/scripts/program-changes.py "$RETRY_MERGE" "$source" --include-version)" = false
+            failed=$(gh run list --workflow release.yml --commit "$RETRY_MERGE" --event push --limit 10 \
+              --json conclusion --jq 'any(.[]; .conclusion == "failure")')
+            test "$failed" = true
+            source="$RETRY_MERGE"
+            BEFORE="$(git rev-parse "$source^1")"
+          fi
+          test "$(git log -1 --format=%s "$source")" = "Merge branch 'dev'" || exit 0
+          dev="$(git rev-parse --verify "$source^2" 2>/dev/null)" || exit 0
           git fetch origin refs/heads/dev:refs/remotes/origin/dev
           git merge-base --is-ancestor "$dev" origin/dev || exit 0
           previous="$(sh packaging/release/latest-stable.sh)"
@@ -41,13 +62,13 @@ jobs:
           if [ "$previous" = none ]; then
             change_base="$BEFORE"
           fi
-          if [ "$(python3 -B .github/scripts/program-changes.py "$change_base" HEAD)" != true ]; then exit 0; fi
+          if [ "$(python3 -B .github/scripts/program-changes.py "$change_base" "$source")" != true ]; then exit 0; fi
           python3 -B packaging/security/check-release-run.py "$dev"
-          old="$(cat VERSION)"
+          old="$(git show "$source:VERSION")"
           printf '%s\n' "$old" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
           version="$(printf '%s\n' "$old" | awk -F. '{ printf "%d.%d.0\n", $1, $2 + 1 }')"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          printf 'source=%s\nversion=%s\nprevious=%s\nchange_base=%s\n' \
+            "$source" "$version" "$previous" "$change_base" >> "$GITHUB_OUTPUT"
 
   build:
     needs: preflight
@@ -56,9 +77,9 @@ jobs:
       contents: read
     uses: ./.github/workflows/build-stable.yml
     with:
-      source: ${{ github.sha }}
+      source: ${{ needs.preflight.outputs.source }}
       version: ${{ needs.preflight.outputs.version }}
-      previous: ${{ needs.preflight.outputs.previous == 'none' && github.event.before || needs.preflight.outputs.previous }}
+      previous: ${{ needs.preflight.outputs.change_base }}
 
   publish:
     needs: [preflight, build]
@@ -68,8 +89,9 @@ jobs:
       pages: write
       id-token: write
     uses: ./.github/workflows/publish-stable.yml
+    secrets: inherit
     with:
-      source: ${{ github.sha }}
+      source: ${{ needs.preflight.outputs.source }}
       version: ${{ needs.preflight.outputs.version }}
       previous: ${{ needs.preflight.outputs.previous }}
       tree: ${{ needs.build.outputs.tree }}

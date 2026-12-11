@@ -51,7 +51,7 @@ jobs:
           GNUPGHOME="$(mktemp -d)"
           export GNUPGHOME
           trap 'gpgconf --kill gpg-agent && find "$GNUPGHOME" -depth -delete' EXIT
-          test -n "$FLATPAK_GPG_PRIVATE_KEY"
+          : "${FLATPAK_GPG_PRIVATE_KEY:?The flatpak-signing environment key is required.}"
           printf '%s\n' "$FLATPAK_GPG_PRIVATE_KEY" | gpg --batch --import
           unset FLATPAK_GPG_PRIVATE_KEY
           url=https://yrmuq.github.io/yoin/flatpak/repo/
