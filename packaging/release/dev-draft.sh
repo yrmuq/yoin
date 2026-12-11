@@ -33,5 +33,6 @@ else
 fi
 
 sh packaging/release/verify-assets.sh dev "$@"
-test "$(gh release view dev --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish     --jq 'select(.isDraft) | .targetCommitish')" = "$GITHUB_SHA"
+test "$(gh release view dev --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish \
+    --jq 'select(.isDraft) | .targetCommitish')" = "$GITHUB_SHA"
 test -z "$(git ls-remote origin refs/tags/dev)"

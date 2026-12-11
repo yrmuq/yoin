@@ -3,7 +3,8 @@ set -eu
 
 tag="${1:?release tag}"
 shift
-remote=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | map({name, digest}) | sort_by(.name)' | jq -c .)
+api_url=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json apiUrl --jq .apiUrl)
+remote=$(gh api "$api_url/assets" --paginate | jq -cs 'add | map({name, digest}) | sort_by(.name)')
 local=$(
     for artifact do
         digest=$(sha256sum "$artifact")

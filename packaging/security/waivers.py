@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 from datetime import date
 
-import yaml
-
 
 def read_waivers(path):
+    import yaml
+
     if path.is_symlink():
         raise ValueError(f"{path} must be a regular file")
     entries = yaml.safe_load(path.read_text())["vulnerabilities"]
@@ -25,4 +25,6 @@ def prune_waivers(entries, findings, today):
 
 
 def write_waivers(path, entries):
+    import yaml
+
     path.write_text(yaml.safe_dump({"vulnerabilities": entries}, sort_keys=False, allow_unicode=True))
