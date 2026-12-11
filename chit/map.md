@@ -22,14 +22,14 @@ Read only the row the task needs.
 - `packaging/appimage/build.sh`, `packaging/appimage/host-libraries.sh` — build the x86_64 AppImage with host-coupled library exclusions, stable update metadata and a pinned `appimagetool`.
 - `.github/workflows/appimage.yml` — manual image build. It does not publish a release.
 - `.github/workflows/release.yml` — a merge commit from `dev` into `main` raises Y, publishes `X.Y.0`, and merges that version back into `dev`. A failed release can be retried on `main` by supplying its merge SHA. The retry requires matching program files and version.
-- `.github/workflows/dev.yml` — classifies pushes to `dev` and runs the draft build when program files change.
+- `.github/workflows/dev.yml` — builds and verifies the dev AppImage and the manually requested Flatpak bundle, then verifies release asset digests.
 - `.github/workflows/dependency-route.yml`, `.github/workflows/dependency-build.yml` — classify Dependabot updates, then test and scan the exact eligible candidate before merging into `main`.
 - `.github/workflows/weekly-stable.yml`, `.github/scripts/weekly-plan.py` — allocate a stable patch from the exact Friday cutoff on `main` when program files have changed since the latest stable release.
-- `.github/workflows/build-stable.yml`, `.github/workflows/publish-stable.yml` — build and verify both formats from one versioned tree, deploy the signed stable Flatpak repository, then publish the AppImage and Flatpak installer.
+- `.github/workflows/build-stable.yml`, `.github/workflows/publish-stable.yml` — build and verify both formats from one versioned tree, deploy the signed stable Flatpak repository, then publish the AppImage, Flatpak bundle, Flatpak reference and combined checksums.
 - `.github/workflows/pins.yml` — verify runner, smoke-test, Flatpak and appimagetool pins and propose updates to `main`.
 - `.github/workflows/trivy.yml` — read-only Trivy scans for PRs, exact dependency candidates and the fresh dev release gate.
 - `.github/workflows/trivy-scheduled.yml` — Friday 09:00 UTC Trivy scan of `main`, fix proposals and expired or obsolete waiver cleanup PRs.
-- `packaging/security/`, `.trivyignore.yaml` — evidence for both Cargo lockfiles and temporary waivers scoped to an advisory and exact lockfile paths.
+- `packaging/security/`, `.trivyignore.yaml` — complete findings for both Cargo lockfiles, SARIF and Trivy-native filtering for the pre-release gate.
 - `.github/workflows/sync-dev.yml` — integrates the current `main` into `dev` and stops on a conflict.
 - `packaging/release/` — version files, dependency candidate verification, and draft and stable publication.
 - `packaging/appimage/check-session.sh`, `.github/workflows/check-appimage.yml` — verify AppImage contents and open the package with a fresh profile in native X11 and Wayland on Ubuntu and Fedora.

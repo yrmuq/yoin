@@ -37,7 +37,7 @@ test -s "$repo/summary.sig"
 
 key=$(gpg --batch --export "$fpr" | base64 -w0)
 test -n "$key"
-cat > "$site/io.github.yrmuq.yoin.flatpakref" <<REF
+cat > "$site/Yoin.flatpakref" <<REF
 [Flatpak Ref]
 Name=io.github.yrmuq.yoin
 Title=yoin

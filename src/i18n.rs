@@ -54,7 +54,7 @@ impl Catalog {
     pub fn status(&self, number: u32, args: &[&str]) -> String {
         let text = if args.is_empty() { self.tr(number) } else { self.trf(number, args) };
         match number {
-            19 | 20 | 23 | 24 | 27..=33 | 61 | 110..=119 => format!("[YOIN-E{number:03}] {text}"),
+            19 | 20 | 23 | 24 | 27..=33 | 110..=125 => format!("[YOIN-E{number:03}] {text}"),
             _ => text,
         }
     }

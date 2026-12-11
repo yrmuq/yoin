@@ -71,13 +71,13 @@ A notification uses the device name from Settings. `Fedora` is `notify.mobile_ap
 
 ### Release Scheme
 
-`X.Y.0` releases come from feature development. Versions `X.Y.Z` with `Z` greater than 0 are stable dependency and security patch releases. The weekly release uses the state of `main` at Friday 20:00 Moscow time (17:00 UTC) and is skipped when program files are unchanged since the last stable release. See the [latest stable release](https://github.com/yrmuq/yoin/releases/latest) and [all releases](https://github.com/yrmuq/yoin/releases).
+`X.Y.0` releases come from feature development. Versions `X.Y.Z` with `Z` greater than 0 are weekly automated dependency and security patch releases. The weekly release uses the state of `main` at Friday 20:00 Moscow time (17:00 UTC) and is skipped when program files are unchanged since the last stable release. See the [latest stable release](https://github.com/yrmuq/yoin/releases/latest) and [all releases](https://github.com/yrmuq/yoin/releases).
 
 ### AppImage
 
 `yoin` needs a Plasma session with a StatusNotifier tray. The AppImage uses the host graphics, display and Fontconfig libraries.
 
-Download the latest stable `.AppImage` from the [latest release](https://github.com/yrmuq/yoin/releases/latest). Other builds are on the [releases page](https://github.com/yrmuq/yoin/releases).
+Download the latest stable `Yoin-x86_64.AppImage` from the [latest release](https://github.com/yrmuq/yoin/releases/latest). Other builds are on the [releases page](https://github.com/yrmuq/yoin/releases).
 
 Use [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate the AppImage and check for updates. Import only the `.AppImage`. Release AppImages point to a companion `.zsync` file with the download and checksum information.
 
@@ -85,15 +85,19 @@ Feature and patch releases share the GitHub Latest update channel. Development d
 
 ### Flatpak
 
-Download `io.github.yrmuq.yoin.flatpakref` from the [latest stable release](https://github.com/yrmuq/yoin/releases/latest). Open it in your software manager or run this command from the download directory.
+Download `Yoin.flatpakref` from the [latest stable release](https://github.com/yrmuq/yoin/releases/latest). Open it in your software manager or run this command from the download directory.
 
 ```sh
-flatpak install --user --from ./io.github.yrmuq.yoin.flatpakref
+flatpak install --user --from ./Yoin.flatpakref
 ```
 
 The installer adds the signed `yoin` repository on GitHub Pages. The KDE runtime comes from Flathub.
 
 Update with `flatpak update io.github.yrmuq.yoin` or your software manager. You can manage the installation and its remote with [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse).
+
+`Yoin-x86_64.flatpak` is a standalone bundle for manual installation. Use `Yoin.flatpakref` to install with the signed update remote.
+
+The stable release includes `SHA256SUMS` for both installation formats and their companion files.
 
 ---
 

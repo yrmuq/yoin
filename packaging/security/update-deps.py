@@ -7,8 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tomllib
-from report import LOCKS, finding_key, released_fixes, version
-from waivers import prune_waivers, read_waivers, write_waivers
+from report import LOCKS, cargo_compatibility, released_fixes
+from waivers import applicable, prune_waivers, read_waivers, write_waivers
 
 
 def versions(text, package):
@@ -35,15 +35,14 @@ def queue(number, head, item=None):
        "-f", f"head={head}", *args)
 
 
-def cleanup_waivers(summary, prs):
+def cleanup_waivers(summary, prs, today):
     path = Path(".trivyignore.yaml")
     if not path.exists() and not path.is_symlink():
         return
     entries = read_waivers(path)
-    today = dt.datetime.now(dt.timezone.utc).date()
     active = prune_waivers(entries, summary["findings"], today)
     if active == entries:
-        return
+        return active
     write_waivers(path, active)
     title = "Remove expired and obsolete Trivy waivers"
     git("add", str(path))
@@ -52,7 +51,7 @@ def cleanup_waivers(summary, prs):
     for pr in prs:
         if pr["baseRefName"] == "main" and pr["headRefName"] == branch and pr["trusted"]:
             queue(pr["number"], pr["headRefOid"])
-            return
+            return active
     if git("ls-remote", "origin", f"refs/heads/{branch}"):
         git("fetch", "origin", f"refs/heads/{branch}")
         if git("rev-parse", "FETCH_HEAD^{tree}") != tree:
@@ -130,9 +129,9 @@ def fix(item, prs, sha):
             git("restore", "--", target, str(manifest))
         else:
             raise ValueError(f"Cargo could not resolve {advisory} to a released fix")
-        installed_major = version(installed)[0]
+        compatibility = cargo_compatibility(installed)
         changed = versions(Path(target).read_text(), package) & set(fixes)
-        major = any(version(fixed)[0] != installed_major for fixed in changed)
+        major = any(cargo_compatibility(fixed) != compatibility for fixed in changed)
         branch = branches[int(major)]
         git("add", target, str(manifest))
         git("commit", "-m", f"Fix {package} advisory {advisory}")
@@ -167,14 +166,11 @@ def main():
     ]
     failures = []
     try:
-        cleanup_waivers(summary, prs)
-    except (ValueError, subprocess.CalledProcessError) as error:
-        failures.append(str(error))
+        active_waivers = cleanup_waivers(summary, prs, dt.datetime.now(dt.timezone.utc).date()) or []
     finally:
         git("reset", "--hard", sha)
-    waived = {finding_key(item) for item in summary["waived"]}
     for item in summary["findings"]:
-        if finding_key(item) in waived:
+        if any(applicable(entry, item) for entry in active_waivers):
             continue
         try:
             fix(item, prs, sha)

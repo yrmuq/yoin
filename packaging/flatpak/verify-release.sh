@@ -28,9 +28,9 @@ previous=$(ostree --repo="$repo" rev-parse "$ref")
 python3 -m http.server 8123 --bind 127.0.0.1 --directory "$site" > "$work/http.log" 2>&1 &
 server=$!
 curl --silent --show-error --retry 5 --retry-connrefused --fail \
-    "http://127.0.0.1:8123/$app.flatpakref" -o "$work/$app.flatpakref"
+    "http://127.0.0.1:8123/Yoin.flatpakref" -o "$work/Yoin.flatpakref"
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user --noninteractive --assumeyes --from "$work/$app.flatpakref"
+flatpak install --user --noninteractive --assumeyes --from "$work/Yoin.flatpakref"
 test "$(flatpak info --user --show-commit "$ref")" = "$previous"
 remote=$(flatpak info --user --show-origin "$ref")
 test "$remote" = yoin

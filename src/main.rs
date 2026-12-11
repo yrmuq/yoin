@@ -1244,7 +1244,7 @@ struct GhRelease {
 enum ReleaseLook {
     Latest,
     Newer(String),
-    Failed,
+    Failed(u32, String),
 }
 
 fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
@@ -1291,30 +1291,37 @@ fn release_page(version: &str) -> Option<String> {
 async fn fetch_latest() -> ReleaseLook {
     let client = match reqwest::Client::builder().timeout(Duration::from_secs(8)).use_rustls_tls().build() {
         Ok(client) => client,
-        Err(_) => return ReleaseLook::Failed,
+        Err(error) => return ReleaseLook::Failed(120, error.to_string()),
     };
-    let text = match client
+    let response = match client
         .get("https://api.github.com/repos/yrmuq/yoin/releases?per_page=100")
         .header("User-Agent", "yoin")
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
     {
-        Ok(response) => match response.error_for_status() {
-            Ok(response) => response.text().await.unwrap_or_default(),
-            Err(_) => return ReleaseLook::Failed,
-        },
-        Err(_) => return ReleaseLook::Failed,
+        Ok(response) => response,
+        Err(error) => return ReleaseLook::Failed(121, error.to_string()),
     };
-    release_status(env!("CARGO_PKG_VERSION"), &text).unwrap_or(ReleaseLook::Failed)
+    if !response.status().is_success() {
+        return ReleaseLook::Failed(122, response.status().as_u16().to_string());
+    }
+    let text = match response.text().await {
+        Ok(text) => text,
+        Err(error) => return ReleaseLook::Failed(123, error.to_string()),
+    };
+    release_status(env!("CARGO_PKG_VERSION"), &text)
+        .unwrap_or_else(|()| ReleaseLook::Failed(124, String::new()))
 }
 
 fn show_release(settings: &Settings, catalog: &Catalog, look: ReleaseLook) {
     match look {
-        ReleaseLook::Failed => {
+        ReleaseLook::Failed(id, detail) => {
             settings.set_update_ok(false);
             settings.set_update_has_download(false);
-            settings.set_update_note(catalog.status(61, &[]).into());
+            let detail_args = [detail.as_str()];
+            let args = if detail.is_empty() { &detail_args[..0] } else { &detail_args[..] };
+            settings.set_update_note(catalog.status(id, args).into());
         }
         ReleaseLook::Latest => {
             settings.set_update_ok(true);
@@ -2095,10 +2102,11 @@ fn store(app: &Rc<RefCell<App>>, settings: &Settings, tx: &tokio::sync::mpsc::Un
     if cfg.device_id.is_empty() {
         cfg.device_id = uuid::Uuid::new_v4().simple().to_string();
     }
-    app.borrow_mut().cfg = cfg;
-    if config::save_config(&app.borrow().cfg, &config::config_path()).is_err() {
+    if let Err(error) = config::save_config(&cfg, &config::config_path()) {
+        settings.set_status(app.borrow().catalog.status(125, &[&error.to_string()]).into());
         return false;
     }
+    app.borrow_mut().cfg = cfg;
     app.borrow_mut().status.clear();
     app.borrow_mut().connection = 21;
     fill_connection(&app.borrow(), settings);

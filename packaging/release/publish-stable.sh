@@ -37,7 +37,7 @@ else
     test "$(git show "$live:VERSION")" = "$(git show "$source:VERSION")"
     git switch --detach "$live"
     sh packaging/release/version-files.sh "$VERSION"
-    git add VERSION Cargo.toml Cargo.lock
+    git add VERSION Cargo.toml Cargo.lock packaging/flatpak/io.github.yrmuq.yoin.metainfo.xml
     git commit -m "Version $VERSION."
     main=$(git rev-parse HEAD)
 fi

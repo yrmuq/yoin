@@ -9,6 +9,8 @@ gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
         .state == "open" and (.draft | not) and .base.ref == "main" and
         .head.sha == $head and .head.repo.full_name == $repo and
         ((.user.login == "dependabot[bot]" and (.head.ref | startswith("dependabot/")) and
+          (.title | test(" in the [a-z0-9-]+-major group$") | not) and
+          (.head.ref | test("/[^/]+-major-[0-9a-f]+$") | not) and
           ($update == "version-update:semver-patch" or $update == "version-update:semver-minor")) or
          (.user.login == "github-actions[bot]" and
           (.head.ref | test("^automation/(platform-|trivy-minor-|trivy-waivers-)"))))

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 PACKAGING = Path(__file__).resolve().parents[1] / "packaging"
 sys.path.insert(0, str(PACKAGING / "security"))
-from report import LOCKS, report
+from report import LOCKS, cargo_compatibility, report
 from waivers import prune_waivers
 
 blockers = runpy.run_path(str(PACKAGING / "security" / "release-gate.py"))["blockers"]
@@ -60,7 +60,7 @@ class PackagingTest(unittest.TestCase):
             for branch, version, source in [("test", "0.18.0", []), ("stable", "0.18.1", [tree])]:
                 subprocess.run(["sh", script, branch, *source], cwd=root, check=True,
                                env=dict(env, EXPECTED_VERSION=version, EXPECTED_BRANCH=branch))
-                self.assertEqual((root / "dist/yoin-x86_64.flatpak").read_text().strip(), version)
+                self.assertEqual((root / "dist/Yoin-x86_64.flatpak").read_text().strip(), version)
 
     def test_rejects_an_incomplete_or_stale_dependency_scan(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -105,6 +105,11 @@ class PackagingTest(unittest.TestCase):
             with patch("waivers.read_waivers", return_value=[dict(waiver, paths=[LOCKS[1]])]):
                 with self.assertRaisesRegex(ValueError, "without a matching waiver"):
                     report("a" * 40, path)
+
+    def test_cargo_zero_major_updates_require_compatibility_review(self):
+        self.assertEqual(cargo_compatibility("0.50.0"), cargo_compatibility("0.50.1"))
+        self.assertNotEqual(cargo_compatibility("0.50.0"), cargo_compatibility("0.51.0"))
+        self.assertNotEqual(cargo_compatibility("0.0.1"), cargo_compatibility("0.0.2"))
 
     def test_release_gate_checks_severity_fix_and_platform(self):
         high = {"target": "Cargo.lock", "advisory": "CVE-test", "package": "example",

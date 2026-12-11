@@ -7,7 +7,7 @@ if [ "${1:-}" != in-session ]; then
         mode=contents
         shift
     fi
-    image="$(realpath "${1:-dist/yoin-x86_64.AppImage}")"
+    image="$(realpath "${1:-dist/Yoin-x86_64.AppImage}")"
     . "$(dirname "$0")/host-libraries.sh"
     contents="$(mktemp -d)"
     trap 'rm -rf "$contents"' EXIT

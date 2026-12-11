@@ -216,6 +216,14 @@ pub fn load_config(path: &Path) -> Config {
 }
 
 pub fn save_config(cfg: &Config, path: &Path) -> std::io::Result<()> {
+    let saved = write_config(cfg, path);
+    if let Err(error) = &saved {
+        eprintln!("[YOIN-E125] Could not save settings: {error}");
+    }
+    saved
+}
+
+fn write_config(cfg: &Config, path: &Path) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
         let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
