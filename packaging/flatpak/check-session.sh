@@ -2,6 +2,9 @@
 set -eu
 session="${1:?session}"
 ref="${2:?installed Flatpak ref}"
+permissions=$(flatpak info --user --show-permissions "$ref")
+printf '%s\n' "$permissions" | grep -Fx 'org.kde.KWin=talk'
+printf '%s\n' "$permissions" | grep -Fx 'org.kde.kglobalaccel=talk'
 work=$(mktemp -d)
 cleanup() {
     for pid in "${app:-}" "${server:-}"; do

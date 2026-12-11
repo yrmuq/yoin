@@ -27,7 +27,8 @@ pub async fn install() -> bool {
     let path = folder.join("placer.js");
     let Ok(conn) = zbus::Connection::session().await else { return false };
     stop_saved(&conn, &folder.join("placer.id")).await;
-    if !write_taskbar_rule() {
+    // The KWin script hides Flatpak windows from the host taskbar.
+    if !crate::config::in_flatpak() && !write_taskbar_rule() {
         return false;
     }
     let (ready, mut reloaded) = tokio::sync::mpsc::unbounded_channel();

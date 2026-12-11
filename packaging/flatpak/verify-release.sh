@@ -13,7 +13,7 @@ cleanup() {
 trap cleanup EXIT
 export GNUPGHOME="$work/keys"
 export HOME="$work/home"
-export XDG_DATA_HOME="$work/data"
+export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$work/data"
 app_config="$HOME/.var/app/$app/config/yoin/config.json"
 mkdir -m 700 "$GNUPGHOME"
 mkdir "$HOME"
@@ -53,6 +53,14 @@ cmp "$work/settings.json" "$app_config"
 flatpak run --user --command=sh "$ref" -c 'cat "$XDG_CONFIG_HOME/yoin/config.json"' > "$work/sandbox-settings.json"
 cmp "$work/settings.json" "$work/sandbox-settings.json"
 printf 'Verified signed installation and in-place update %s -> %s\n' "$previous" "$current"
+
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/icons/YoinSmokeTest"
+printf '[Icons]\nTheme=YoinSmokeTest\n' > "$XDG_CONFIG_HOME/kdeglobals"
+printf '[Icon Theme]\nName=YoinSmokeTest\n' > "$XDG_DATA_HOME/icons/YoinSmokeTest/index.theme"
+flatpak run --user --command=sh "$ref" -ec '
+    grep -Fx Theme=YoinSmokeTest "$HOST_XDG_CONFIG_HOME/kdeglobals"
+    test -r /run/host/user-share/icons/YoinSmokeTest/index.theme
+'
 
 for session in x11 wayland; do
     dbus-run-session -- sh "$root/packaging/flatpak/check-session.sh" "$session" "$ref"
