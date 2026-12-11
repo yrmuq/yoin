@@ -43,6 +43,7 @@ jobs:
         run: |
           set -eu
           source="$GITHUB_SHA"
+          merge="$source"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             printf '%s\n' "$RETRY_MERGE" | grep -Eq '^[0-9a-f]{40}$'
             git merge-base --is-ancestor "$RETRY_MERGE" "$source"
@@ -50,11 +51,11 @@ jobs:
             failed=$(gh run list --workflow release.yml --commit "$RETRY_MERGE" --event push --limit 10 \
               --json conclusion --jq 'any(.[]; .conclusion == "failure")')
             test "$failed" = true
-            source="$RETRY_MERGE"
-            BEFORE="$(git rev-parse "$source^1")"
+            merge="$RETRY_MERGE"
+            BEFORE="$(git rev-parse "$merge^1")"
           fi
-          test "$(git log -1 --format=%s "$source")" = "Merge branch 'dev'" || exit 0
-          dev="$(git rev-parse --verify "$source^2" 2>/dev/null)" || exit 0
+          test "$(git log -1 --format=%s "$merge")" = "Merge branch 'dev'" || exit 0
+          dev="$(git rev-parse --verify "$merge^2" 2>/dev/null)" || exit 0
           git fetch origin refs/heads/dev:refs/remotes/origin/dev
           git merge-base --is-ancestor "$dev" origin/dev || exit 0
           previous="$(sh packaging/release/latest-stable.sh)"
