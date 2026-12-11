@@ -21,7 +21,7 @@ Read only the row the task needs.
 ## Packaging
 - `packaging/appimage/build.sh`, `packaging/appimage/host-libraries.sh` — build the x86_64 AppImage with host-coupled library exclusions, stable update metadata and a pinned `appimagetool`.
 - `.github/workflows/appimage.yml` — manual image build. It does not publish a release.
-- `.github/workflows/release.yml` — a merge commit from `dev` into `main` raises Y, publishes `X.Y.0`, and merges that version back into `dev`.
+- `.github/workflows/release.yml` — a merge commit from `dev` into `main` raises Y, publishes `X.Y.0`, and merges that version back into `dev`. A failed release can be retried on `main` by supplying its merge SHA. The retry requires matching program files and version.
 - `.github/workflows/dev.yml` — classifies pushes to `dev` and runs the draft build when program files change.
 - `.github/workflows/dependency-route.yml`, `.github/workflows/dependency-build.yml` — classify Dependabot updates, then test and scan the exact eligible candidate before merging into `main`.
 - `.github/workflows/weekly-stable.yml`, `.github/scripts/weekly-plan.py` — allocate a stable patch from the exact Friday cutoff on `main` when program files have changed since the latest stable release.

@@ -29,7 +29,7 @@ A native KDE tray program for Home Assistant. It keeps a websocket open, shows u
 - Up to ten tray buttons for Home Assistant entities that toggle between two states, plus scripts.
 - Notifications through the device's `notify.mobile_app_<name>` service. If `yoin` is not running, the notification is missed. There is no cloud push.
 - Optional start with the Plasma session.
-- Settings, the token, and the button list stay in `~/.config/yoin/config.json` (`0600`).
+- Settings, the token, and the button list stay in `~/.config/yoin/config.json` for AppImage and `~/.var/app/io.github.yrmuq.yoin/config/yoin/config.json` for Flatpak. Both use file mode `0600`.
 
 ---
 
@@ -62,12 +62,12 @@ A notification uses the device name from Settings. `Fedora` is `notify.mobile_ap
 | Format | `x86_64` | `arm64` |
 | :--- | :---: | :---: |
 | `AppImage` | ✅ | ❌ |
-| `Flatpak` | ❌ | ❌ |
+| `Flatpak` | ✅ | ❌ |
 
 | Format | Native Wayland | Native X11 |
 | :--- | :---: | :---: |
 | `AppImage` | ✅ | ✅ |
-| `Flatpak` | ❌ | ❌ |
+| `Flatpak` | ✅ | ✅ |
 
 ### Release Scheme
 
@@ -85,7 +85,15 @@ Feature and patch releases share the GitHub Latest update channel. Development d
 
 ### Flatpak
 
-Flatpak support is planned.
+Download `io.github.yrmuq.yoin.flatpakref` from the [latest stable release](https://github.com/yrmuq/yoin/releases/latest). Open it in your software manager or run this command from the download directory.
+
+```sh
+flatpak install --user --from ./io.github.yrmuq.yoin.flatpakref
+```
+
+The installer adds the signed `yoin` repository on GitHub Pages. The KDE runtime comes from Flathub.
+
+Update with `flatpak update io.github.yrmuq.yoin` or your software manager. You can manage the installation and its remote with [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse).
 
 ---
 
