@@ -18,7 +18,6 @@ printf 'Development build from dev.\n\nSource: %s\n' "$GITHUB_SHA" > notes.md
 if draft=$(gh release view dev --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
     [ "$draft" = true ] || { echo 'Refusing to overwrite a published release' >&2; exit 1; }
     assets=$(gh release view dev --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-    gh release upload dev "$@" --repo "$GITHUB_REPOSITORY" --clobber
     printf '%s\n' "$assets" | while IFS= read -r name; do
         [ -n "$name" ] || continue
         for artifact do
@@ -26,6 +25,7 @@ if draft=$(gh release view dev --repo "$GITHUB_REPOSITORY" --json isDraft --jq .
         done
         gh release delete-asset dev "$name" --repo "$GITHUB_REPOSITORY" --yes
     done
+    gh release upload dev "$@" --repo "$GITHUB_REPOSITORY" --clobber
     gh release edit dev --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --notes-file notes.md
 else
     gh release create dev "$@" --repo "$GITHUB_REPOSITORY" --draft --latest=false \
