@@ -1,0 +1,21 @@
+name: Verify the development Flatpak bundle
+description: Install the bundle and start it in native X11 and Wayland sessions
+inputs:
+  directory:
+    description: Source directory containing the dist directory
+    default: .
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends flatpak weston xvfb xfonts-base x11-utils \
+          dbus-daemon libegl-mesa0 libgl1-mesa-dri libglx-mesa0
+        (cd dist && sha256sum --strict -c Yoin-x86_64.flatpak.sha256)
+        flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+        flatpak install --user --noninteractive --assumeyes --bundle dist/Yoin-x86_64.flatpak
+        for session in x11 wayland; do
+          dbus-run-session -- sh packaging/flatpak/check-session.sh "$session" app/io.github.yrmuq.yoin/x86_64/test
+        done

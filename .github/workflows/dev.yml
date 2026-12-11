@@ -123,16 +123,7 @@ jobs:
         with:
           name: development-packages
           path: dist
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak weston xvfb xfonts-base x11-utils \
-            dbus-daemon libegl-mesa0 libgl1-mesa-dri libglx-mesa0
-          (cd dist && sha256sum --strict -c Yoin-x86_64.flatpak.sha256)
-          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user --noninteractive --assumeyes --bundle dist/Yoin-x86_64.flatpak
-          for session in x11 wayland; do
-            dbus-run-session -- sh packaging/flatpak/check-session.sh "$session" app/io.github.yrmuq.yoin/x86_64/test
-          done
+      - uses: ./.github/actions/check-flatpak-bundle
 
   publish:
     needs: [build, verify, verify-flatpak]
