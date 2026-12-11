@@ -11,9 +11,9 @@ Read only the row the task needs.
 - `src/config.rs` — configuration, aligned button labels/icons, drag ordering, and locked or remembered settings dimensions.
 - `src/notices.rs` — the newest notices. The count is a setting, from 0 to 11.
 - `src/notify.rs` — a desktop notification on the session bus.
-- `src/place.rs`, `kwin/placer.js` — safe KWin rule updates with backups and `Order`/legacy `rules` support, plus tray placement.
+- `src/place.rs`, `kwin/placer.js` — tray placement through KWin scripting, plus safe native KWin rule updates with backups and `Order`/legacy `rules` support.
 - `src/theme.rs` — the KDE color scheme and the font.
-- `src/icons.rs`, `ui/icons/` — bundled Breeze choices for Home Assistant buttons and system-theme header icons; only the sideways switch is rasterized.
+- `src/icons.rs`, `ui/icons/` — bundled Breeze choices for Home Assistant buttons and header icons from the host theme, including Flatpak exports; only the sideways switch is rasterized.
 - `src/i18n.rs` — `languages/*.ini`. A line is `id = English original = text shown`.
 - `ui/app.slint` — tray windows and settings, button tabs, draggable cards, the child button editor, About, and Dev size controls.
 - `languages/` — `English.ini` and `Russian.ini`.

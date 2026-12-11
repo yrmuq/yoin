@@ -78,6 +78,10 @@ impl Default for Config {
     }
 }
 
+pub fn in_flatpak() -> bool {
+    Path::new("/.flatpak-info").is_file()
+}
+
 pub fn config_dir() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)

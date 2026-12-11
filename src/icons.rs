@@ -159,9 +159,10 @@ pub fn theme_icon(name: &str) -> Option<ThemeIcon> {
 fn locate_icon(name: &str) -> Option<PathBuf> {
     let mut seen = std::collections::HashSet::new();
     let theme = icon_theme_name();
-    find_icon(&theme, name, &mut seen)
-        .or_else(|| find_icon("breeze", name, &mut seen))
-        .or_else(|| find_icon("hicolor", name, &mut seen))
+    let roots = icon_roots();
+    find_icon(&roots, &theme, name, &mut seen)
+        .or_else(|| find_icon(&roots, "breeze", name, &mut seen))
+        .or_else(|| find_icon(&roots, "hicolor", name, &mut seen))
 }
 
 pub fn file_format(path: &Path) -> &'static str {
@@ -200,15 +201,28 @@ fn icon_theme_name() -> String {
     "breeze".into()
 }
 
-fn kdeglobals_paths() -> [PathBuf; 2] {
-    [
-        crate::config::config_dir().parent().unwrap_or(Path::new("/")).join("kdeglobals"),
-        crate::config::home().join(".config").join("kdeglobals"),
-    ]
+fn kdeglobals_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if crate::config::in_flatpak() {
+        let host_config = std::env::var_os("HOST_XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| crate::config::home().join(".config"));
+        paths.push(host_config.join("kdeglobals"));
+    }
+    paths.push(crate::config::config_dir().with_file_name("kdeglobals"));
+    paths.push(crate::config::home().join(".config").join("kdeglobals"));
+    paths
 }
 
 fn icon_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
+    if crate::config::in_flatpak() {
+        roots.extend([
+            PathBuf::from("/run/host/user-share/icons"),
+            crate::config::home().join(".icons"),
+            PathBuf::from("/run/host/share/icons"),
+        ]);
+    }
     if let Some(home) = std::env::var_os("XDG_DATA_HOME") {
         roots.push(PathBuf::from(home).join("icons"));
     }
@@ -224,24 +238,33 @@ fn icon_roots() -> Vec<PathBuf> {
     roots
 }
 
-fn find_icon(theme: &str, name: &str, seen: &mut std::collections::HashSet<String>) -> Option<PathBuf> {
-    if theme.is_empty() || !seen.insert(theme.to_string()) {
+fn find_icon(
+    roots: &[PathBuf],
+    theme: &str,
+    name: &str,
+    seen: &mut std::collections::HashSet<String>,
+) -> Option<PathBuf> {
+    if theme.is_empty() || theme == "." || theme == ".." || theme.contains(['/', '\\'])
+        || !seen.insert(theme.to_string())
+    {
         return None;
     }
-    let root = icon_roots().into_iter().map(|dir| dir.join(theme)).find(|dir| dir.join("index.theme").is_file())?;
-    let index = parse_index(&root.join("index.theme"));
-    let mut dirs = index.dirs;
-    dirs.sort_by_key(|dir| if dir.size == 22 && !dir.scalable { 0 } else if dir.scalable { 80 } else { (dir.size - 22).abs().min(70) });
+    let theme_roots: Vec<_> = roots.iter().map(|root| root.join(theme)).collect();
+    let index = theme_roots.iter().map(|dir| dir.join("index.theme")).find(|path| path.is_file())?;
+    let ThemeIndex { inherits, mut dirs } = parse_index(&index);
+    dirs.sort_by_key(|dir| if dir.size == 22 && !dir.scalable { 0 } else if dir.scalable { 80 } else { dir.size.abs_diff(22).min(70) });
     for dir in &dirs {
-        for ext in ["svg", "png"] {
-            let path = root.join(&dir.rel).join(format!("{name}.{ext}"));
-            if path.is_file() {
-                return Some(path);
+        for root in &theme_roots {
+            for ext in ["svg", "png"] {
+                let path = root.join(&dir.rel).join(format!("{name}.{ext}"));
+                if path.is_file() {
+                    return Some(path);
+                }
             }
         }
     }
-    for parent in index.inherits {
-        if let Some(found) = find_icon(&parent, name, seen) {
+    for parent in inherits {
+        if let Some(found) = find_icon(roots, &parent, name, seen) {
             return Some(found);
         }
     }
@@ -278,8 +301,10 @@ fn parse_index(path: &Path) -> ThemeIndex {
         let value = value.trim();
         if section == "Icon Theme" && key == "Inherits" {
             inherits = value.split(',').map(|item| item.trim().to_string()).filter(|item| !item.is_empty()).collect();
-        } else if section == "Icon Theme" && key == "Directories" {
-            directories = value.split(',').map(|item| item.trim().to_string()).filter(|item| !item.is_empty()).collect();
+        } else if section == "Icon Theme" && matches!(key, "Directories" | "ScaledDirectories") {
+            directories.extend(value.split(',').map(str::trim).filter(|item| {
+                !item.is_empty() && Path::new(item).components().all(|part| matches!(part, std::path::Component::Normal(_)))
+            }).map(str::to_owned));
         } else if key == "Size" {
             if let Ok(size) = value.parse() {
                 sizes.entry(section.clone()).or_insert((size, false)).0 = size;
@@ -425,6 +450,30 @@ fn svg_image(bytes: &[u8], edge: u32) -> Option<slint::Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_theme_uses_icon_overrides_and_system_files_with_one_index() {
+        let base = std::env::temp_dir().join(format!("yoin-theme-{}", uuid::Uuid::new_v4()));
+        let roots = [base.join("user"), base.join("system")];
+        let user = roots[0].join("Chosen/22x22/actions");
+        let system = roots[1].join("Chosen/22x22/actions");
+        for directory in [&user, &system] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let index = "[Icon Theme]\nDirectories=22x22/actions\n[22x22/actions]\nSize=22\n";
+        std::fs::write(roots[1].join("Chosen/index.theme"), index).unwrap();
+        std::fs::write(user.join("configure.svg"), "").unwrap();
+        std::fs::write(system.join("configure.svg"), "").unwrap();
+        std::fs::write(system.join("window-pin.svg"), "").unwrap();
+
+        for (name, expected) in [
+            ("configure", user.join("configure.svg")),
+            ("window-pin", system.join("window-pin.svg")),
+        ] {
+            assert_eq!(find_icon(&roots, "Chosen", name, &mut Default::default()), Some(expected));
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn bundled_home_assistant_choices_render_without_a_system_theme() {

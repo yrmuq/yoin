@@ -125,7 +125,7 @@ fn main() {
         client::spawn(client_rx, ev_tx);
         let placer_ok = place::install().await;
         let handle = ksni::TrayMethods::assume_sni_available(tray, true)
-            .disable_dbus_name(std::path::Path::new("/.flatpak-info").is_file())
+            .disable_dbus_name(config::in_flatpak())
             .spawn()
             .await
             .expect("[YOIN-E003] Could not export the tray item on D-Bus");
