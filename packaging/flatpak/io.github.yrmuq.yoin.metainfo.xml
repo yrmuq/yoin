@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.yrmuq.yoin</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>yoin</name>
+  <summary>Home Assistant controls and notifications in the KDE tray</summary>
+  <description>
+    <p>Control selected Home Assistant entities from the KDE tray and receive
+      notifications through the Home Assistant local push channel.</p>
+  </description>
+  <launchable type="desktop-id">io.github.yrmuq.yoin.desktop</launchable>
+  <url type="homepage">https://github.com/yrmuq/yoin</url>
+  <url type="bugtracker">https://github.com/yrmuq/yoin/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>

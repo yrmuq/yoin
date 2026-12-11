@@ -1,7 +1,9 @@
 import datetime as dt
 import json
+import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,6 +18,50 @@ blockers = runpy.run_path(str(PACKAGING / "security" / "release-gate.py"))["bloc
 
 
 class PackagingTest(unittest.TestCase):
+    def test_flatpak_stable_uses_the_prepared_tree(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+            git("init", "--quiet")
+            for name in ("VERSION", "Cargo.toml", "Cargo.lock"):
+                (root / name).write_text("0.18.0\n")
+            git("add", "VERSION", "Cargo.toml", "Cargo.lock")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                "commit", "--quiet", "-m", "Set the previous version")
+            for name in ("VERSION", "Cargo.toml", "Cargo.lock"):
+                (root / name).write_text("0.18.1\n")
+            git("add", "VERSION", "Cargo.toml", "Cargo.lock")
+            tree = git("write-tree")
+
+            commands = root / "commands"
+            commands.mkdir()
+            builder = commands / "flatpak-builder"
+            builder.write_text("#!/bin/sh\nset -eu\n"
+                               'for f in VERSION Cargo.toml Cargo.lock; do\n'
+                               '    test "$(cat "$f")" = "$EXPECTED_VERSION"\n'
+                               'done\n'
+                               'case " $* " in *" --default-branch=$EXPECTED_BRANCH "*) ;; *) exit 1 ;; esac\n')
+            flatpak = commands / "flatpak"
+            flatpak.write_text("#!/bin/sh\nset -eu\n"
+                               'test "$6" = "$EXPECTED_BRANCH"\n'
+                               'printf "%s\\n" "$EXPECTED_VERSION" > "$4"\n')
+            for command in commands.iterdir():
+                command.chmod(0o755)
+            script = PACKAGING / "flatpak" / "build.sh"
+            env = dict(os.environ, PATH=f"{commands}{os.pathsep}{os.environ['PATH']}")
+            self.assertNotEqual(
+                subprocess.run(["sh", script, "stable", "HEAD"], cwd=root, env=env,
+                               capture_output=True).returncode,
+                0,
+            )
+            for branch, version, source in [("test", "0.18.0", []), ("stable", "0.18.1", [tree])]:
+                subprocess.run(["sh", script, branch, *source], cwd=root, check=True,
+                               env=dict(env, EXPECTED_VERSION=version, EXPECTED_BRANCH=branch))
+                self.assertEqual((root / "dist/yoin-x86_64.flatpak").read_text().strip(), version)
+
     def test_rejects_an_incomplete_or_stale_dependency_scan(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)

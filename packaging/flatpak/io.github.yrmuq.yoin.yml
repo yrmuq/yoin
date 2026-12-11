@@ -1,6 +1,5 @@
 # Copyright (C) 2026 yrmuq
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Not published. Flatpak waits until 1.0. The pre-release build is the AppImage.
 id: io.github.yrmuq.yoin
 runtime: org.kde.Platform
 runtime-version: "6.11"
@@ -16,7 +15,6 @@ finish-args:
   - --device=dri
   - --talk-name=org.kde.StatusNotifierWatcher
   - --talk-name=org.freedesktop.Notifications
-  - --own-name=org.kde.StatusNotifierItem-*
   - --filesystem=xdg-config/autostart:create
 build-options:
   build-args:
@@ -33,6 +31,7 @@ modules:
       - cp -a languages /app/share/yoin/languages
       - install -Dm644 assets/icon.png /app/share/icons/hicolor/256x256/apps/io.github.yrmuq.yoin.png
       - install -Dm644 packaging/flatpak/io.github.yrmuq.yoin.desktop /app/share/applications/io.github.yrmuq.yoin.desktop
+      - install -Dm644 packaging/flatpak/io.github.yrmuq.yoin.metainfo.xml /app/share/metainfo/io.github.yrmuq.yoin.metainfo.xml
       - install -Dm755 packaging/flatpak/yoin-run /app/bin/yoin
     sources:
       - type: dir
