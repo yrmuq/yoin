@@ -73,7 +73,7 @@ jobs:
         run: |
           set -eu
           current=$(gh release view dev --json isDraft,targetCommitish,assets --jq \
-            'select(.isDraft and ([.assets[].name] | sort) == ["yoin-x86_64.AppImage", "yoin-x86_64.AppImage.sha256"]) | .targetCommitish' || true)
+            'select(.isDraft and ([.assets[].name] | sort) == ["Yoin-x86_64.AppImage"]) | .targetCommitish' || true)
           needed=true
           if [ "$current" = "$GITHUB_SHA" ] && [ "$INCLUDE_FLATPAK" != true ]; then needed=false; fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
@@ -97,8 +97,8 @@ jobs:
         with:
           name: development-packages
           path: |
-            dist/yoin-x86_64.AppImage
-            dist/yoin-x86_64.AppImage.sha256
+            dist/Yoin-x86_64.AppImage
+            dist/Yoin-x86_64.AppImage.sha256
             dist/*.flatpak
             dist/*.flatpak.sha256
           if-no-files-found: error
@@ -111,9 +111,26 @@ jobs:
     with:
       artifact: development-packages
 
+  verify-flatpak:
+    needs: build
+    if: needs.build.outputs.needed == 'true' && inputs.include_flatpak == true
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: development-packages
+          path: dist
+      - uses: ./.github/actions/check-flatpak-bundle
+
   publish:
-    needs: [build, verify]
-    if: needs.build.outputs.needed == 'true' && needs.verify.result == 'success'
+    needs: [build, verify, verify-flatpak]
+    if: >-
+      ${{ !cancelled() && needs.build.outputs.needed == 'true' &&
+          needs.verify.result == 'success' &&
+          (inputs.include_flatpak != true || needs.verify-flatpak.result == 'success') }}
     runs-on: ubuntu-26.04
     permissions:
       contents: write

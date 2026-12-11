@@ -57,14 +57,14 @@ jobs:
               sh packaging/release/tool.sh notes commits > "$notes"
           fi
           sh packaging/release/version-files.sh "$VERSION"
-          git add VERSION Cargo.toml Cargo.lock
+          git add VERSION Cargo.toml Cargo.lock packaging/flatpak/io.github.yrmuq.yoin.metainfo.xml
           git diff --exit-code
           git diff --cached --binary > "$RUNNER_TEMP/plan/version.patch"
           echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"
           sh packaging/check.sh
           sh packaging/appimage/build.sh stable
-          update=$(readelf --string-dump=.upd_info dist/yoin-x86_64.AppImage | sed -n 's/^ *\[ *0\]  //p')
-          test "$update" = 'gh-releases-zsync|yrmuq|yoin|latest|yoin-x86_64.AppImage.zsync'
+          update=$(readelf --string-dump=.upd_info dist/Yoin-x86_64.AppImage | sed -n 's/^ *\[ *0\]  //p')
+          test "$update" = 'gh-releases-zsync|yrmuq|yoin|latest|Yoin-x86_64.AppImage.zsync'
       - name: Build Flatpak from the prepared release tree
         env:
           RELEASE_TREE: ${{ steps.package.outputs.tree }}
@@ -73,19 +73,19 @@ jobs:
           sudo apt-get install -y --no-install-recommends flatpak flatpak-builder
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           sh packaging/flatpak/build.sh stable "$RELEASE_TREE"
-          (cd dist && sha256sum --strict --check yoin-x86_64.flatpak.sha256)
+          (cd dist && sha256sum --strict --check Yoin-x86_64.flatpak.sha256)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-flatpak
           path: |
-            dist/yoin-x86_64.flatpak
-            dist/yoin-x86_64.flatpak.sha256
+            dist/Yoin-x86_64.flatpak
+            dist/Yoin-x86_64.flatpak.sha256
           if-no-files-found: error
           overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-appimage
-          path: dist/yoin-x86_64.AppImage*
+          path: dist/Yoin-x86_64.AppImage*
           if-no-files-found: error
           overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -117,5 +117,5 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends flatpak ostree weston xvfb xfonts-base x11-utils \
             dbus-daemon libegl-mesa0 libgl1-mesa-dri libglx-mesa0
-          (cd dist && sha256sum --strict -c yoin-x86_64.flatpak.sha256)
-          sh packaging/flatpak/verify-release.sh dist/yoin-x86_64.flatpak
+          (cd dist && sha256sum --strict -c Yoin-x86_64.flatpak.sha256)
+          sh packaging/flatpak/verify-release.sh dist/Yoin-x86_64.flatpak

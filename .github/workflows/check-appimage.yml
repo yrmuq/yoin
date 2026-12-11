@@ -22,8 +22,8 @@ jobs:
           name: ${{ inputs.artifact }}
           path: dist
       - run: |
-          (cd dist && sha256sum --strict --check yoin-x86_64.AppImage.sha256)
-          chmod +x dist/yoin-x86_64.AppImage
+          (cd dist && sha256sum --strict --check Yoin-x86_64.AppImage.sha256)
+          chmod +x dist/Yoin-x86_64.AppImage
           sh packaging/appimage/check-session.sh --contents-only
 
   native-sessions:
@@ -45,7 +45,7 @@ jobs:
         env:
           TEST_IMAGE: ${{ matrix.image }}
         run: |
-          chmod +x dist/yoin-x86_64.AppImage
+          chmod +x dist/Yoin-x86_64.AppImage
           docker run --rm -v "$PWD:/work:ro" -w /work "$TEST_IMAGE" sh -ec '
             . /etc/os-release
             case "$ID" in

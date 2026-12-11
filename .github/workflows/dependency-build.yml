@@ -93,7 +93,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dependency-appimage
-          path: candidate/dist/yoin-x86_64.AppImage*
+          path: candidate/dist/Yoin-x86_64.AppImage*
           if-no-files-found: error
 
   scan:
@@ -113,8 +113,35 @@ jobs:
     with:
       artifact: dependency-appimage
 
+  verify-flatpak:
+    needs: plan
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dependency-plan
+          path: ${{ runner.temp }}/plan
+      - name: Build the Flatpak from the verified dependency candidate
+        env:
+          CANDIDATE_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          git clone "$RUNNER_TEMP/plan/candidate.bundle" candidate
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          (cd candidate && sh packaging/flatpak/build.sh test)
+      - uses: ./.github/actions/check-flatpak-bundle
+        with:
+          directory: candidate
+
   merge:
-    needs: [plan, scan, verify]
+    needs: [plan, scan, verify, verify-flatpak]
     runs-on: ubuntu-26.04
     permissions:
       actions: write

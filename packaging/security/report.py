@@ -38,6 +38,15 @@ def released(package, candidate):
     return published["num"] == candidate and published["crate"] == package and not published["yanked"]
 
 
+def cargo_compatibility(value):
+    major, minor, patch, *_ = version(value)
+    if major:
+        return (major,)
+    if minor:
+        return (0, minor)
+    return (0, 0, patch)
+
+
 def released_fixes(item):
     package = item["package"]
     current = version(item["installed"])
@@ -45,7 +54,7 @@ def released_fixes(item):
         return []
     candidates = {fixed.strip() for fixed in item["fixed"].split(",")}
     fixes = sorted((fixed for fixed in candidates if version(fixed) and version(fixed) > current),
-                   key=lambda fixed: (version(fixed)[0] != current[0], version(fixed)))
+                   key=lambda fixed: (cargo_compatibility(fixed) != cargo_compatibility(item["installed"]), version(fixed)))
     return [candidate for candidate in fixes if released(package, candidate)]
 
 
@@ -83,14 +92,14 @@ def report(sha, folder):
     findings = read_scan(folder / "trivy.json")
     waived = []
     if (folder / "gate.json").is_file():
-        from waivers import applicable, read_waivers
+        from waivers import active_on, applicable, read_waivers
 
         retained = {finding_key(item) for item in read_scan(folder / "gate.json")}
         entries = read_waivers(folder / "waivers.yaml")
         for item in findings:
             if finding_key(item) in retained:
                 continue
-            reasons = [entry for entry in entries if applicable(entry, item)]
+            reasons = [entry for entry in entries if active_on(entry, now.date()) and applicable(entry, item)]
             if not reasons:
                 raise ValueError(f"Trivy removed a finding without a matching waiver: {finding_key(item)}")
             waived.append(dict(item, waivers=reasons))

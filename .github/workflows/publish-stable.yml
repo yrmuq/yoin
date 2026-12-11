@@ -61,7 +61,7 @@ jobs:
             404)
               if [ "$PREVIOUS" != none ]; then
                 assets=$(gh release view "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-                if grep -Fxq io.github.yrmuq.yoin.flatpakref <<< "$assets"; then
+                if [ -n "$assets" ] && grep -Eq '\.flatpakref$' <<< "$assets"; then
                   echo "The previous public Flatpak repository is missing." >&2
                   exit 1
                 fi
@@ -69,8 +69,8 @@ jobs:
               ;;
             *) echo "Unexpected status $code from the Flatpak repository." >&2; exit 1 ;;
           esac
-          (cd "$RUNNER_TEMP/flatpak" && sha256sum --strict -c yoin-x86_64.flatpak.sha256)
-          sh packaging/flatpak/repository.sh "$RUNNER_TEMP/flatpak/yoin-x86_64.flatpak" \
+          (cd "$RUNNER_TEMP/flatpak" && sha256sum --strict -c Yoin-x86_64.flatpak.sha256)
+          sh packaging/flatpak/repository.sh "$RUNNER_TEMP/flatpak/Yoin-x86_64.flatpak" \
             "$RUNNER_TEMP/site" "$url" packaging/flatpak/release.asc
           commit=$(ostree --repo="$RUNNER_TEMP/site/flatpak/repo" rev-parse app/io.github.yrmuq.yoin/x86_64/stable)
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
@@ -80,7 +80,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flatpak-installer
-          path: ${{ runner.temp }}/site/io.github.yrmuq.yoin.flatpakref
+          path: ${{ runner.temp }}/site/Yoin.flatpakref
           if-no-files-found: error
           overwrite: true
 
@@ -115,10 +115,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends flatpak
           app=io.github.yrmuq.yoin
           curl --fail --silent --show-error --retry 8 --retry-all-errors \
-            "https://yrmuq.github.io/yoin/$app.flatpakref" -o "$RUNNER_TEMP/$app.flatpakref"
-          cmp "$app.flatpakref" "$RUNNER_TEMP/$app.flatpakref"
+            "https://yrmuq.github.io/yoin/Yoin.flatpakref" -o "$RUNNER_TEMP/Yoin.flatpakref"
+          cmp "Yoin.flatpakref" "$RUNNER_TEMP/Yoin.flatpakref"
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user --noninteractive --assumeyes --from "$app.flatpakref"
+          flatpak install --user --noninteractive --assumeyes --from "Yoin.flatpakref"
           test "$(flatpak info --user --show-commit "app/$app/x86_64/stable")" = "$EXPECTED_COMMIT"
 
   publish:
@@ -143,6 +143,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: flatpak-installer
+          path: ${{ runner.temp }}/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-flatpak
           path: ${{ runner.temp }}/dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

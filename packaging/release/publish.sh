@@ -24,18 +24,21 @@ if grep -E 'Test build|chmod |\./yoin' notes.md; then
     exit 1
 fi
 
-IMAGE="dist/yoin-x86_64.AppImage"
-SUM="${IMAGE}.sha256"
+IMAGE="dist/Yoin-x86_64.AppImage"
+SUM="dist/SHA256SUMS"
 ZSYNC="${IMAGE}.zsync"
-FLATPAK="dist/io.github.yrmuq.yoin.flatpakref"
+FLATPAK="dist/Yoin.flatpakref"
+BUNDLE="dist/Yoin-x86_64.flatpak"
 test -s "$IMAGE"
-test -s "$SUM"
 test -s "$ZSYNC"
 test -s "$FLATPAK"
+test -s "$BUNDLE"
 grep -Fx 'Branch=stable' "$FLATPAK"
 grep -Fx 'Url=https://yrmuq.github.io/yoin/flatpak/repo/' "$FLATPAK"
-update="gh-releases-zsync|yrmuq|yoin|latest|yoin-x86_64.AppImage.zsync"
-test "$(sha256sum "$IMAGE" "$ZSYNC" | sed 's@  dist/@  @')" = "$(cat "$SUM")"
+update="gh-releases-zsync|yrmuq|yoin|latest|Yoin-x86_64.AppImage.zsync"
+(cd dist && sha256sum --strict -c "${IMAGE##*/}.sha256" && sha256sum --strict -c "${BUNDLE##*/}.sha256")
+(cd dist && sha256sum "${IMAGE##*/}" "${ZSYNC##*/}" "${BUNDLE##*/}" "${FLATPAK##*/}") > "$SUM"
+set -- "$IMAGE" "$ZSYNC" "$BUNDLE" "$FLATPAK" "$SUM"
 test "$(readelf --string-dump=.upd_info "$IMAGE" | sed -n 's/^ *\[ *0\]  //p')" = "$update"
 header="$(LC_ALL=C sed '/^$/q' "$ZSYNC")"
 printf '%s\n' "$header" | grep -Fx "Filename: $(basename "$IMAGE")"
@@ -44,15 +47,19 @@ printf '%s\n' "$header" | grep -Fx "SHA-1: $(sha1sum "$IMAGE" | cut -d ' ' -f 1)
 [ "$mode" != verify ] || exit 0
 repo="${GITHUB_REPOSITORY:?repository}"
 if existing=$(gh release view "$TAG" --repo "$repo" --json isDraft,isPrerelease,assets 2>/dev/null); then
-    printf '%s\n' "$existing" | jq -e --arg image "$(basename "$IMAGE")" --arg flatpak "$(basename "$FLATPAK")" \
-        '(.isPrerelease | not) and all(.assets[]; .name == $image or .name == ($image + ".sha256") or .name == ($image + ".zsync") or .name == $flatpak)' >/dev/null
+    printf '%s\n' "$existing" | jq -e '(.isPrerelease | not)' >/dev/null
     if [ "$(printf '%s\n' "$existing" | jq -r .isDraft)" = false ]; then
-        printf '%s\n' "$existing" | jq -e '.assets | length == 4' >/dev/null
+        sh "$ROOT/packaging/release/verify-assets.sh" "$TAG" "$@"
         exit 0
     fi
+    printf '%s\n' "$existing" | jq -e '
+        all(.assets[]; .name == "Yoin-x86_64.AppImage" or .name == "Yoin-x86_64.AppImage.zsync"
+            or .name == "Yoin-x86_64.flatpak" or .name == "Yoin.flatpakref" or .name == "SHA256SUMS")
+    ' >/dev/null
 else
     gh release create "$TAG" --repo "$repo" --verify-tag --draft --latest=false \
         --title "yoin ${VER}" --notes-file notes.md
 fi
-gh release upload "$TAG" "$IMAGE" "$SUM" "$ZSYNC" "$FLATPAK" --repo "$repo" --clobber
+gh release upload "$TAG" "$@" --repo "$repo" --clobber
+sh "$ROOT/packaging/release/verify-assets.sh" "$TAG" "$@"
 gh release edit "$TAG" --repo "$repo" --draft=false --latest

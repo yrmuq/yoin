@@ -101,12 +101,12 @@ cp "$ROOT/assets/icon.png" "$APPDIR/yoin.png"
 cp "$ROOT/assets/icon.png" "$APPDIR/.DirIcon"
 cp "$ROOT/assets/icon.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/yoin.png"
 
-OUT="$DIST/yoin-x86_64.AppImage"
+OUT="$DIST/Yoin-x86_64.AppImage"
 SUM="$OUT.sha256"
 rm -f "$OUT" "$OUT.zsync" "$SUM"
 cd "$DIST"
 case "$channel" in
-    stable) UPDATE="gh-releases-zsync|yrmuq|yoin|latest|yoin-x86_64.AppImage.zsync" ;;
+    stable) UPDATE="gh-releases-zsync|yrmuq|yoin|latest|Yoin-x86_64.AppImage.zsync" ;;
     test) UPDATE= ;;
 esac
 if [ -n "$UPDATE" ]; then

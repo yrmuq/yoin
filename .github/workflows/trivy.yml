@@ -94,11 +94,12 @@ jobs:
       - name: Apply approved waivers to the gate and prepare evidence
         env:
           SHA: ${{ steps.source.outputs.sha }}
-          APPLY_WAIVERS: ${{ inputs.release || inputs.source_ref == 'refs/heads/main' }}
+          APPLY_WAIVERS: ${{ inputs.release || false }}
         run: |
           set -eu
           report="$RUNNER_TEMP/trivy-report"
           trivy version --cache-dir "$RUNNER_TEMP/trivy-cache" --format json > "$report/database.json"
+          TRIVY_CONFIG=/dev/null trivy convert --ignorefile /dev/null --format sarif             --output "$report/trivy.sarif" "$report/trivy.json"
           waiver="$RUNNER_TEMP/trivy-source/.trivyignore.yaml"
           if [ "$APPLY_WAIVERS" = true ]; then test ! -L "$waiver"; fi
           if [ "$APPLY_WAIVERS" = true ] && [ -f "$waiver" ]; then
@@ -106,13 +107,20 @@ jobs:
               sudo apt-get update
               sudo apt-get install -y --no-install-recommends python3-yaml
             }
-            /usr/bin/python3 -B packaging/security/waivers.py "$waiver"
             cp "$waiver" "$report/waivers.yaml"
             (cd "$RUNNER_TEMP/trivy-source" && TRIVY_CONFIG=/dev/null trivy convert \
               --ignorefile "$report/waivers.yaml" --format json --list-all-pkgs \
               --output "$report/gate.json" "$report/trivy.json")
           fi
-          /usr/bin/python3 -B packaging/security/report.py "$SHA" "$report"
+          /usr/bin/python3 -B packaging/security/report.py "$SHA" "$report" > "$report/summary.txt"
+          cat "$report/summary.txt"
+          {
+            echo '### Trivy findings'
+            echo
+            echo '```text'
+            cat "$report/summary.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Check that the stable release may proceed
         if: inputs.release
         env:

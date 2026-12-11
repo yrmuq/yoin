@@ -22,7 +22,6 @@
 | `YOIN-E031` | Home Assistant did not return a webhook id. |
 | `YOIN-E032` | Connection failed. |
 | `YOIN-E033` | The action failed. |
-| `YOIN-E061` | Could not check for updates. |
 | `YOIN-E110` | The Home Assistant address is not a valid HTTP or HTTPS URL. |
 | `YOIN-E111` | The WebSocket connection timed out. |
 | `YOIN-E112` | Home Assistant did not confirm the subscriptions in time. |
@@ -33,3 +32,10 @@
 | `YOIN-E117` | Home Assistant rejected registration with HTTP status the reported detail. |
 | `YOIN-E118` | Home Assistant rejected the registration request. |
 | `YOIN-E119` | Home Assistant could not run the action: the reported detail. |
+| `YOIN-E120` | The HTTP client for checking updates could not initialize. |
+| `YOIN-E121` | The update request to GitHub failed before receiving a response. |
+| `YOIN-E122` | GitHub returned an unsuccessful HTTP status for the update request. |
+| `YOIN-E123` | The GitHub release response body could not be read. |
+| `YOIN-E124` | The GitHub release list or local application version had an invalid format. |
+| `YOIN-E125` | The settings file could not be written. |
+| `YOIN-E061` | Deprecated. General update-check failure. |

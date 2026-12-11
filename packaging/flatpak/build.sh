@@ -22,6 +22,6 @@ tar -xf "$work/source.tar" -C "$work/src"
 cd "$work/src"
 flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --arch=x86_64 \
     --default-branch="$branch" --repo="$work/repo" "$work/build" packaging/flatpak/io.github.yrmuq.yoin.yml
-flatpak build-bundle --arch=x86_64 "$work/repo" "$root/dist/yoin-x86_64.flatpak" io.github.yrmuq.yoin "$branch"
+flatpak build-bundle --arch=x86_64 "$work/repo" "$root/dist/Yoin-x86_64.flatpak" io.github.yrmuq.yoin "$branch"
 cd "$root/dist"
-sha256sum yoin-x86_64.flatpak > yoin-x86_64.flatpak.sha256
+sha256sum Yoin-x86_64.flatpak > Yoin-x86_64.flatpak.sha256

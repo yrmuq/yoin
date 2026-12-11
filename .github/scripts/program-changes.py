@@ -26,17 +26,24 @@ def without_yoin_version(text, lockfile):
     return before + re.sub(r'^version = "[^"]*"\n', "", package, count=1, flags=re.MULTILINE) + "".join(rest)
 
 
+def without_release_metadata(text):
+    return re.sub(r'^    <release version="[0-9]+\.[0-9]+\.[0-9]+"/>\n', "", text, flags=re.MULTILINE)
+
+
 def has_program_changes(before, after, *, include_version=False):
     paths = git("diff", "--name-only", "--no-renames", "-z", before, after).split("\0")
     for path in filter(None, paths):
         if any(path == item or path.startswith(item + "/") for item in NON_PROGRAM):
             continue
-        if not include_version and path in {"Cargo.toml", "Cargo.lock"}:
+        metadata = path == "packaging/flatpak/io.github.yrmuq.yoin.metainfo.xml"
+        if not include_version and (metadata or path in {"Cargo.toml", "Cargo.lock"}):
             old = subprocess.run(["git", "show", f"{before}:{path}"], capture_output=True, text=True)
             new = subprocess.run(["git", "show", f"{after}:{path}"], capture_output=True, text=True)
             if old.returncode == new.returncode == 0:
-                lockfile = path == "Cargo.lock"
-                if without_yoin_version(old.stdout, lockfile) == without_yoin_version(new.stdout, lockfile):
+                if metadata:
+                    if without_release_metadata(old.stdout) == without_release_metadata(new.stdout):
+                        continue
+                elif without_yoin_version(old.stdout, path == "Cargo.lock") == without_yoin_version(new.stdout, path == "Cargo.lock"):
                     continue
         return True
     return False

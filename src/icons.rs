@@ -405,7 +405,11 @@ fn png_image(bytes: &[u8]) -> Option<slint::Image> {
 }
 
 fn svg_image(bytes: &[u8], edge: u32) -> Option<slint::Image> {
-    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default()).ok()?;
+    let tree = resvg::usvg::Tree::from_data(
+        bytes,
+        &resvg::usvg::Options::default(),
+        &resvg::usvg::Resolvers::default(),
+    ).ok()?;
     let size = tree.size();
     let source = size.width().max(size.height()).max(1.0);
     // Draw at the size the screen will show, so the bitmap is not scaled afterwards.
