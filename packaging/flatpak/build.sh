@@ -1,27 +1,30 @@
 #!/bin/sh
 set -eu
-branch="${1:?pass test or stable}"
-case "$branch" in
-    test) snapshot=HEAD ;;
-    stable)
-        snapshot="${2:?stable builds require the prepared Git tree}"
-        if [ "$(git cat-file -t "$snapshot")" != tree ]; then
-            echo "Stable Flatpak requires a Git tree containing the prepared release version." >&2
-            exit 2
-        fi
-        ;;
-    *) echo "Unknown Flatpak branch: $branch" >&2; exit 2 ;;
-esac
-root=$(pwd)
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-# Keep host build outputs and the checkout history out of the Flatpak source.
-mkdir -p "$work/src" dist
-git archive --format=tar --output="$work/source.tar" "$snapshot"
-tar -xf "$work/source.tar" -C "$work/src"
-cd "$work/src"
-flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --arch=x86_64 \
-    --default-branch="$branch" --repo="$work/repo" "$work/build" packaging/flatpak/io.github.yrmuq.yoin.yml
-flatpak build-bundle --arch=x86_64 "$work/repo" "$root/dist/Yoin-x86_64.flatpak" io.github.yrmuq.yoin "$branch"
-cd "$root/dist"
-sha256sum Yoin-x86_64.flatpak > Yoin-x86_64.flatpak.sha256
+ARCH=${1:?architecture required}
+CHANNEL=${2:?channel required}
+case "$ARCH" in x86_64) ;; *) exit 1 ;; esac
+case "$CHANNEL" in stable|test) ;; *) exit 1 ;; esac
+# Vendoring keeps the SDK build offline and tied to Cargo.lock.
+mkdir -p cargo dist
+sed -i "s|<release version=.*|<release version=\"$(cat VERSION)\"/>|" packaging/flatpak/io.github.yrmuq.yoin.metainfo.xml
+if [ ! -d vendor ]; then
+    cargo vendor --locked vendor | sed 's@directory = ".*"@directory = "/run/build/yoin/vendor"@' > cargo/config.toml
+fi
+manifest=packaging/flatpak/io.github.yrmuq.yoin.json
+if [ -n "${FREEDESKTOP_RUNTIME:-}" ]; then
+    jq --arg version "$FREEDESKTOP_RUNTIME" '."runtime-version" = $version' "$manifest" > "$manifest.tmp"
+    mv "$manifest.tmp" "$manifest"
+fi
+runtime=$(jq -er '."runtime-version"' packaging/flatpak/io.github.yrmuq.yoin.json)
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user --noninteractive --arch="$ARCH" flathub \
+    "org.freedesktop.Sdk//$runtime" "org.freedesktop.Platform//$runtime" "org.freedesktop.Sdk.Extension.rust-stable//$runtime"
+flatpak update --user --noninteractive "org.freedesktop.Sdk//$runtime" "org.freedesktop.Platform//$runtime" "org.freedesktop.Sdk.Extension.rust-stable//$runtime"
+flatpak-builder --user --arch="$ARCH" --force-clean --disable-rofiles-fuse \
+    --default-branch="$CHANNEL" --repo=flatpak-repo \
+    "flatpak-build/$ARCH" packaging/flatpak/io.github.yrmuq.yoin.json
+flatpak build-bundle flatpak-repo "dist/Yoin-$ARCH.flatpak" io.github.yrmuq.yoin "$CHANNEL" --arch="$ARCH"
+# --run uses a separate parser and rejects --user.
+dbus-run-session -- flatpak-builder --arch="$ARCH" --run "flatpak-build/$ARCH" \
+    packaging/flatpak/io.github.yrmuq.yoin.json yoin --help
+rm -rf "flatpak-build/$ARCH"

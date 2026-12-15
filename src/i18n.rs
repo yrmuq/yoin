@@ -1,7 +1,7 @@
 // Copyright (C) 2026 yrmuq
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
@@ -13,12 +13,12 @@ struct Row {
 #[derive(Clone, Debug)]
 pub struct Catalog {
     language: String,
-    rows: HashMap<u32, Row>,
+    rows: BTreeMap<u32, Row>,
 }
 
 impl Catalog {
     pub fn load(folder: &Path, name: &str) -> Self {
-        let base = safe_file(folder, "English").map_or_else(HashMap::new, |path| read_file(&path));
+        let base = safe_file(folder, "English").map_or_else(BTreeMap::new, |path| read_file(&path));
         let chosen = if name.trim().is_empty() || name == "system" {
             match_language(folder, &system_languages())
         } else {
@@ -28,31 +28,81 @@ impl Catalog {
         let overlay = if let Some(path) = path {
             read_file(&path)
         } else {
-            HashMap::new()
+            BTreeMap::new()
         };
-        let mut rows = HashMap::new();
+        let mut rows = BTreeMap::new();
         for number in base.keys().chain(overlay.keys()).copied() {
-            let original = base.get(&number).map(|r| r.en.clone()).or_else(|| overlay.get(&number).map(|r| r.en.clone())).unwrap_or_default();
-            let shown = overlay.get(&number).map(|row| row.text.as_str())
+            let original = base
+                .get(&number)
+                .map(|r| r.en.clone())
+                .or_else(|| overlay.get(&number).map(|r| r.en.clone()))
+                .unwrap_or_default();
+            let shown = overlay
+                .get(&number)
+                .map(|row| row.text.as_str())
                 .filter(|shown| !shown.is_empty() && placeholders(shown) == placeholders(&original))
-                .unwrap_or(&original).to_owned();
-            rows.insert(number, Row { en: original, text: shown });
+                .unwrap_or(&original)
+                .to_owned();
+            rows.insert(
+                number,
+                Row {
+                    en: original,
+                    text: shown,
+                },
+            );
         }
-        Self { language: chosen, rows }
+        Self {
+            language: chosen,
+            rows,
+        }
     }
 
-    pub fn language(&self) -> &str { &self.language }
+    pub fn language(&self) -> &str {
+        &self.language
+    }
 
+    pub fn current(choice: &str) -> Self {
+        Self::load(&language_dir(), choice)
+    }
+    pub fn text(&self, key: &str) -> String {
+        self.rows
+            .values()
+            .find(|row| row.en == key)
+            .map(|row| row.text.clone())
+            .unwrap_or_else(|| key.to_string())
+    }
+    pub fn failure(&self, code: &str, message: &str, cause: impl std::fmt::Display) -> String {
+        format!(
+            "[{code}] {}",
+            self.text(message).replacen("{}", &cause.to_string(), 1)
+        )
+    }
     pub fn tr(&self, number: u32) -> String {
-        self.rows.get(&number).map(|row| if row.text.is_empty() { row.en.clone() } else { row.text.clone() }).unwrap_or_else(|| number.to_string())
+        self.rows
+            .get(&number)
+            .map(|row| {
+                if row.text.is_empty() {
+                    row.en.clone()
+                } else {
+                    row.text.clone()
+                }
+            })
+            .unwrap_or_else(|| number.to_string())
     }
 
     pub fn trf(&self, number: u32, args: &[&str]) -> String {
-        let Some(row) = self.rows.get(&number) else { return number.to_string() };
-        fill(&row.text, args).unwrap_or_else(|| fill(&row.en, args).unwrap_or_else(|| row.en.clone()))
+        let Some(row) = self.rows.get(&number) else {
+            return number.to_string();
+        };
+        fill(&row.text, args)
+            .unwrap_or_else(|| fill(&row.en, args).unwrap_or_else(|| row.en.clone()))
     }
     pub fn status(&self, number: u32, args: &[&str]) -> String {
-        let text = if args.is_empty() { self.tr(number) } else { self.trf(number, args) };
+        let text = if args.is_empty() {
+            self.tr(number)
+        } else {
+            self.trf(number, args)
+        };
         match number {
             19 | 20 | 23 | 24 | 27..=33 | 110..=125 => format!("[YOIN-E{number:03}] {text}"),
             _ => text,
@@ -100,7 +150,7 @@ pub fn languages(folder: &Path) -> Vec<String> {
 }
 
 pub fn match_language(folder: &Path, ui_languages: &[String]) -> String {
-    let mut codes = HashMap::new();
+    let mut codes = BTreeMap::new();
     for name in languages(folder) {
         let code = code_of(folder, &name);
         if !code.is_empty() && !codes.contains_key(&code) {
@@ -119,8 +169,17 @@ pub fn match_language(folder: &Path, ui_languages: &[String]) -> String {
 }
 
 pub fn system_languages() -> Vec<String> {
-    let raw = std::env::var("LANGUAGE").ok().filter(|s| !s.is_empty()).or_else(|| std::env::var("LC_ALL").ok()).or_else(|| std::env::var("LC_MESSAGES").ok()).or_else(|| std::env::var("LANG").ok()).unwrap_or_default();
-    raw.split(':').filter(|s| !s.is_empty()).map(|s| s.to_string()).collect()
+    let raw = std::env::var("LANGUAGE")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("LC_ALL").ok())
+        .or_else(|| std::env::var("LC_MESSAGES").ok())
+        .or_else(|| std::env::var("LANG").ok())
+        .unwrap_or_default();
+    raw.split(':')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect()
 }
 
 fn fill(pattern: &str, args: &[&str]) -> Option<String> {
@@ -153,8 +212,12 @@ fn safe_file(folder: &Path, name: &str) -> Option<PathBuf> {
 }
 
 fn code_of(folder: &Path, name: &str) -> String {
-    let Some(path) = safe_file(folder, name) else { return String::new() };
-    let Ok(text) = std::fs::read_to_string(path) else { return String::new() };
+    let Some(path) = safe_file(folder, name) else {
+        return String::new();
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return String::new();
+    };
     for line in text.trim_start_matches('\u{feff}').lines() {
         let text = line.trim();
         if let Some(rest) = text.trim_start_matches(';').trim().strip_prefix("code") {
@@ -166,21 +229,35 @@ fn code_of(folder: &Path, name: &str) -> String {
     String::new()
 }
 
-fn read_file(path: &Path) -> HashMap<u32, Row> {
-    let mut table = HashMap::new();
-    let Ok(text) = std::fs::read_to_string(path) else { return table };
+fn read_file(path: &Path) -> BTreeMap<u32, Row> {
+    let mut table = BTreeMap::new();
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return table;
+    };
     let text = text.trim_start_matches('\u{feff}');
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with(['#', ';', '[']) || line.matches('=').count() < 2 {
             continue;
         }
-        let Some((left, rest)) = line.split_once('=') else { continue };
-        let Some((original, shown)) = rest.rsplit_once('=') else { continue };
-        let Ok(number) = left.trim().parse::<u32>() else { continue };
+        let Some((left, rest)) = line.split_once('=') else {
+            continue;
+        };
+        let Some((original, shown)) = rest.rsplit_once('=') else {
+            continue;
+        };
+        let Ok(number) = left.trim().parse::<u32>() else {
+            continue;
+        };
         let original = original.trim().to_string();
         let shown = shown.trim();
-        table.insert(number, Row { en: original, text: shown.to_owned() });
+        table.insert(
+            number,
+            Row {
+                en: original,
+                text: shown.to_owned(),
+            },
+        );
     }
     table
 }
@@ -221,8 +298,16 @@ mod tests {
     fn mismatched_placeholders_and_external_symlinks_fall_back() {
         let folder = std::env::temp_dir().join(format!("yoin-i18n-test-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("English.ini"), "1 = Value {} = Value {}\n2 = Available = Available\n").unwrap();
-        std::fs::write(folder.join("Other.ini"), "1 = Value {} = {} {unwanted:spec}\n2 = Translated =\n").unwrap();
+        std::fs::write(
+            folder.join("English.ini"),
+            "1 = Value {} = Value {}\n2 = Available = Available\n",
+        )
+        .unwrap();
+        std::fs::write(
+            folder.join("Other.ini"),
+            "1 = Value {} = {} {unwanted:spec}\n2 = Translated =\n",
+        )
+        .unwrap();
         let catalog = Catalog::load(&folder, "Other");
         assert_eq!(catalog.trf(1, &["ok"]), "Value ok");
         assert_eq!(catalog.tr(2), "Available");

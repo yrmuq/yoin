@@ -2,13 +2,8 @@ yoin AppImage
 Copyright (C) 2026 yrmuq
 SPDX-License-Identifier: GPL-3.0-or-later
 
-This is not a 1.0 release. x86_64 only.
-
-yoin is GPL-3.0-or-later. See NOTICE. The program is Rust and is linked
-statically, including the tray (ksni) and the windows (slint, FemtoVG
-OpenGL). Qt, PySide, and CPython are not in this image.
-
-Shared libraries copied next to the binary are listed in LIBS.txt. They
-keep their own licenses. The image includes X11 client and keyboard
-libraries. The host supplies Wayland and Fontconfig and their system
-configuration, glibc, and the OpenGL/EGL loader and graphics drivers.
+yoin uses iced, iced_exwlshell and tiny-skia for windows and ksni for the tray.
+See LICENSE, NOTICE, README.md and COPYING for source component licenses.
+The Rust libraries are linked into the binary. The shared libraries bundled
+beside it are listed in LIBS.txt; their Debian copyright files are included
+in system-licenses/. glibc, display transports and GPU drivers stay on the host.

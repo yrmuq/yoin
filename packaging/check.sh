@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
-node --test tests/*.cjs
-python3 -B tests/packaging_test.py
-cargo test --locked
-cargo test --locked --manifest-path packaging/tools/Cargo.toml
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+node --check packaging/tests/gear-lever.mjs
+find packaging -name '*.sh' -exec sh -n {} \;
+sh -n packaging/appimage/AppRun
+cargo run --locked -- --help

@@ -1,98 +1,30 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 name: Release
-
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
-      retry_merge:
-        description: Full SHA of the failed dev-to-main release merge
+      bump:
+        type: choice
+        options: [minor, major, patch]
+        default: minor
         required: true
-        type: string
-
-permissions: {}
-concurrency:
-  group: yoin-stable-release
-  queue: max
-
+      fixes_only:
+        description: Confirm this manual patch contains only fixes
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 17 * * 5"
+permissions:
+  contents: write
+  actions: write
+  pull-requests: read
+  pages: write
+  id-token: write
 jobs:
-  preflight:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      source: ${{ steps.gate.outputs.source }}
-      version: ${{ steps.gate.outputs.version }}
-      previous: ${{ steps.gate.outputs.previous }}
-      change_base: ${{ steps.gate.outputs.change_base }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-          persist-credentials: false
-      - name: Require program changes and a fresh dev release scan
-        id: gate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
-          RETRY_MERGE: ${{ inputs.retry_merge }}
-        run: |
-          set -eu
-          source="$GITHUB_SHA"
-          merge="$source"
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            printf '%s\n' "$RETRY_MERGE" | grep -Eq '^[0-9a-f]{40}$'
-            git merge-base --is-ancestor "$RETRY_MERGE" "$source"
-            test "$(python3 -B .github/scripts/program-changes.py "$RETRY_MERGE" "$source" --include-version)" = false
-            failed=$(gh run list --workflow release.yml --commit "$RETRY_MERGE" --event push --limit 10 \
-              --json conclusion --jq 'any(.[]; .conclusion == "failure")')
-            test "$failed" = true
-            merge="$RETRY_MERGE"
-            BEFORE="$(git rev-parse "$merge^1")"
-          fi
-          test "$(git log -1 --format=%s "$merge")" = "Merge branch 'dev'" || exit 0
-          dev="$(git rev-parse --verify "$merge^2" 2>/dev/null)" || exit 0
-          git fetch origin refs/heads/dev:refs/remotes/origin/dev
-          git merge-base --is-ancestor "$dev" origin/dev || exit 0
-          previous="$(sh packaging/release/latest-stable.sh)"
-          change_base="$previous"
-          if [ "$previous" = none ]; then
-            change_base="$BEFORE"
-          fi
-          if [ "$(python3 -B .github/scripts/program-changes.py "$change_base" "$source")" != true ]; then exit 0; fi
-          python3 -B packaging/security/check-release-run.py "$dev"
-          old="$(git show "$source:VERSION")"
-          printf '%s\n' "$old" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
-          version="$(printf '%s\n' "$old" | awk -F. '{ printf "%d.%d.0\n", $1, $2 + 1 }')"
-          printf 'source=%s\nversion=%s\nprevious=%s\nchange_base=%s\n' \
-            "$source" "$version" "$previous" "$change_base" >> "$GITHUB_OUTPUT"
-
-  build:
-    needs: preflight
-    if: needs.preflight.outputs.version != ''
-    permissions:
-      contents: read
-    uses: ./.github/workflows/build-stable.yml
+  release:
+    uses: yrmuq/.github/.github/workflows/release.yml@main
     with:
-      source: ${{ needs.preflight.outputs.source }}
-      version: ${{ needs.preflight.outputs.version }}
-      previous: ${{ needs.preflight.outputs.change_base }}
-
-  publish:
-    needs: [preflight, build]
-    permissions:
-      contents: write
-      actions: write
-      pages: write
-      id-token: write
-    uses: ./.github/workflows/publish-stable.yml
-    secrets: inherit
-    with:
-      source: ${{ needs.preflight.outputs.source }}
-      version: ${{ needs.preflight.outputs.version }}
-      previous: ${{ needs.preflight.outputs.previous }}
-      tree: ${{ needs.build.outputs.tree }}
+      signing_environment: true
+      bump: ${{ github.event_name == 'schedule' && 'patch' || inputs.bump }}
+      fixes_only: ${{ inputs.fixes_only || false }}
+    secrets:
+      RELEASE_PUSH_TOKEN: ${{ secrets.RELEASE_PUSH_TOKEN }}

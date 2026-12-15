@@ -8,12 +8,19 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use zbus::zvariant::Value;
+use zbus::Variant as Value;
 
-pub async fn announce(title: &str, message: &str, icon_path: &str, image_path: Option<&str>) -> bool {
+pub async fn announce(
+    title: &str,
+    message: &str,
+    icon_path: &str,
+    image_path: Option<&str>,
+) -> bool {
     let icon = published_icon(icon_path);
     let image = image_path.unwrap_or("").to_string();
-    let Ok(conn) = zbus::Connection::session().await else { return false };
+    let Ok(conn) = zbus::Connection::session().await else {
+        return false;
+    };
     let mut hints: HashMap<&str, Value> = HashMap::from([
         ("desktop-entry", Value::from("io.github.yrmuq.yoin")),
         ("urgency", Value::U8(1)),
@@ -48,11 +55,12 @@ pub async fn fetch_image(base: &str, token: &str, raw: &str) -> Option<String> {
     if raw.is_empty() {
         return None;
     }
-    if Path::new(raw).is_file() {
-        return Some(raw.to_string());
-    }
     let url = resolve_url(base, raw)?;
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(8)).use_rustls_tls().build().ok()?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .use_rustls_tls()
+        .build()
+        .ok()?;
     let mut request = client.get(&url);
     if same_host(base, &url) && !token.is_empty() {
         request = request.bearer_auth(token);
@@ -86,15 +94,11 @@ fn resolve_url(base: &str, raw: &str) -> Option<String> {
 }
 
 fn same_host(base: &str, url: &str) -> bool {
-    host_of(base).is_some_and(|left| host_of(url) == Some(left))
+    match (reqwest::Url::parse(base), reqwest::Url::parse(url)) {
+        (Ok(base), Ok(url)) => base.origin() == url.origin(),
+        _ => false,
+    }
 }
-
-fn host_of(url: &str) -> Option<&str> {
-    let rest = url.split_once("://")?.1;
-    let hostport = rest.split(['/', '?', '#']).next()?;
-    Some(hostport.rsplit('@').next()?.split(':').next()?)
-}
-
 fn sniff(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         return Some("jpg");
@@ -112,7 +116,9 @@ fn sniff(bytes: &[u8]) -> Option<&'static str> {
 }
 
 fn shot_dir() -> PathBuf {
-    let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).unwrap_or_else(|| crate::config::home().join(".cache"));
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::config::home().join(".cache"));
     cache.join("yoin").join("shots")
 }
 
@@ -123,7 +129,13 @@ fn store_shot(bytes: &[u8], ext: &str) -> Option<String> {
     let dest = dir.join(format!("shot-{id}.{ext}"));
     let tmp = dest.with_extension(format!("{ext}.tmp"));
     {
-        let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o644).open(&tmp).ok()?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o644)
+            .open(&tmp)
+            .ok()?;
         file.write_all(bytes).ok()?;
     }
     fs::rename(&tmp, &dest).ok()?;
@@ -168,14 +180,23 @@ fn published_icon(icon_path: &str) -> String {
         let bytes = fs::read(source)?;
         let tmp = dest.with_extension("png.tmp");
         {
-            let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o644).open(&tmp)?;
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o644)
+                .open(&tmp)?;
             file.write_all(&bytes)?;
         }
         fs::rename(tmp, &dest)?;
         Ok(())
     };
     if dest.is_file() {
-        let newer = fs::metadata(source).ok().zip(fs::metadata(&dest).ok()).map(|(a, b)| a.modified().ok() > b.modified().ok()).unwrap_or(true);
+        let newer = fs::metadata(source)
+            .ok()
+            .zip(fs::metadata(&dest).ok())
+            .map(|(a, b)| a.modified().ok() > b.modified().ok())
+            .unwrap_or(true);
         if !newer {
             return dest.display().to_string();
         }
@@ -197,8 +218,14 @@ mod tests {
             resolve_url("http://ha.local:8123/", "/api/camera_proxy/camera.a").as_deref(),
             Some("http://ha.local:8123/api/camera_proxy/camera.a")
         );
-        assert!(same_host("http://ha.local:8123", "http://ha.local:8123/api/x"));
-        assert!(!same_host("http://ha.local:8123", "https://cdn.example/a.jpg"));
+        assert!(same_host(
+            "http://ha.local:8123",
+            "http://ha.local:8123/api/x"
+        ));
+        assert!(!same_host(
+            "http://ha.local:8123",
+            "https://cdn.example/a.jpg"
+        ));
         assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0x00]), Some("jpg"));
         assert_eq!(sniff(b"not an image"), None);
     }

@@ -18,8 +18,7 @@ pub struct Note {
     pub message: String,
     pub at: i64,
     pub image: String,
-    pub fade: f32,
-    pub closing: bool,
+    pub dismissed_at: Option<std::time::Instant>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -39,21 +38,35 @@ pub fn shots_dir() -> PathBuf {
 }
 
 pub fn load() -> Vec<Note> {
-    let Ok(raw) = fs::read_to_string(path()) else { return Vec::new() };
-    let Ok(rows) = serde_json::from_str::<Vec<Stored>>(&raw) else { return Vec::new() };
-    rows.into_iter().map(from_stored).filter(|note| note.at > 0).collect()
+    let Ok(raw) = fs::read_to_string(path()) else {
+        return Vec::new();
+    };
+    let Ok(rows) = serde_json::from_str::<Vec<Stored>>(&raw) else {
+        return Vec::new();
+    };
+    rows.into_iter()
+        .map(from_stored)
+        .filter(|note| note.at > 0)
+        .collect()
 }
 
 pub fn save(notes: &[Note]) {
     let rows: Vec<Stored> = notes.iter().map(to_stored).collect();
-    let Ok(payload) = serde_json::to_string_pretty(&rows) else { return };
+    let Ok(payload) = serde_json::to_string_pretty(&rows) else {
+        return;
+    };
     let path = path();
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
     let tmp = path.with_extension("json.tmp");
     let wrote = (|| -> std::io::Result<()> {
-        let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
         file.write_all(payload.as_bytes())?;
         file.write_all(b"\n")?;
         Ok(())
@@ -83,7 +96,11 @@ pub fn trim(notes: &mut Vec<Note>, limit: usize) -> Vec<String> {
     }
     let extra = notes.len() - limit;
     let dropped: Vec<Note> = notes.drain(0..extra).collect();
-    dropped.into_iter().map(|note| note.image).filter(|path| !path.is_empty()).collect()
+    dropped
+        .into_iter()
+        .map(|note| note.image)
+        .filter(|path| !path.is_empty())
+        .collect()
 }
 
 pub fn forget(paths: &[String]) {
@@ -104,7 +121,9 @@ pub fn dismiss(notes: &mut Vec<Note>, index: usize) -> Option<String> {
 }
 
 pub fn attach(notes: &mut [Note], id: &str, image: String) -> bool {
-    let Some(note) = notes.iter_mut().find(|note| note.id == id) else { return false };
+    let Some(note) = notes.iter_mut().find(|note| note.id == id) else {
+        return false;
+    };
     note.image = image;
     true
 }
@@ -113,7 +132,10 @@ pub fn keep_shot(source: &Path) -> Option<String> {
     if !source.is_file() {
         return None;
     }
-    let ext = source.extension().and_then(|ext| ext.to_str()).unwrap_or("img");
+    let ext = source
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("img");
     if ext.contains('/') || ext.contains('.') || ext.len() > 5 {
         return None;
     }
@@ -140,7 +162,7 @@ pub fn ago(at: i64, now: i64, language: &str, catalog: &Catalog) -> String {
     if days <= 1 {
         return catalog.tr(47);
     }
-    counted(days.max(2) as i64, language, catalog, 48)
+    counted(days.max(2), language, catalog, 48)
 }
 
 fn counted(n: i64, language: &str, catalog: &Catalog, one: u32) -> String {
@@ -161,7 +183,11 @@ fn plural_form(language: &str, n: u64) -> usize {
             _ => 2,
         };
     }
-    if n == 1 { 0 } else { 2 }
+    if n == 1 {
+        0
+    } else {
+        2
+    }
 }
 
 fn from_stored(row: Stored) -> Note {
@@ -171,9 +197,12 @@ fn from_stored(row: Stored) -> Note {
         title: row.title,
         message: row.message,
         at: row.at,
-        image: if image.is_file() { image.display().to_string() } else { String::new() },
-        fade: 1.0,
-        closing: false,
+        image: if image.is_file() {
+            image.display().to_string()
+        } else {
+            String::new()
+        },
+        dismissed_at: None,
     }
 }
 
@@ -184,7 +213,12 @@ fn to_stored(note: &Note) -> Stored {
         .filter(|name| !name.contains("..") && Path::new(&note.image).starts_with(shots_dir()))
         .unwrap_or("")
         .to_string();
-    Stored { title: note.title.clone(), message: note.message.clone(), at: note.at, image: name }
+    Stored {
+        title: note.title.clone(),
+        message: note.message.clone(),
+        at: note.at,
+        image: name,
+    }
 }
 
 fn shot_file(name: &str) -> PathBuf {
@@ -214,13 +248,38 @@ fn days_from_civil(year: i32, month: i32, day: i32) -> i64 {
     era * 146097 + doe as i64 - 719468
 }
 
+impl Note {
+    pub fn new(title: String, message: String, at: i64) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            title,
+            message,
+            at,
+            image: String::new(),
+            dismissed_at: None,
+        }
+    }
+    pub fn closing(&self) -> bool {
+        self.dismissed_at.is_some()
+    }
+    pub fn progress(&self) -> f32 {
+        self.dismissed_at
+            .map_or(0., |t| (t.elapsed().as_secs_f32() / 0.16).min(1.))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn pictures_follow_ids_even_when_notices_arrive_in_the_same_second() {
-        let stored = || Stored { title: "Door".into(), message: String::new(), at: 123, image: String::new() };
+        let stored = || Stored {
+            title: "Door".into(),
+            message: String::new(),
+            at: 123,
+            image: String::new(),
+        };
         let mut notes = vec![from_stored(stored()), from_stored(stored())];
         let first = notes[0].id.clone();
         let second = notes[1].id.clone();
@@ -235,7 +294,10 @@ mod tests {
     }
 
     fn catalog() -> Catalog {
-        Catalog::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("languages"), "Russian")
+        Catalog::load(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("languages"),
+            "Russian",
+        )
     }
 
     #[test]
@@ -258,24 +320,34 @@ mod tests {
         assert_eq!(ago(yesterday, now, "Russian", &cat), "вчера");
         let older = now - 5 * 86400;
         let days = civil_day(now) - civil_day(older);
-        assert_eq!(ago(older, now, "Russian", &cat), counted(days, "Russian", &cat, 48));
+        assert_eq!(
+            ago(older, now, "Russian", &cat),
+            counted(days, "Russian", &cat, 48)
+        );
     }
 
     #[test]
     fn fourth_notice_drops_the_oldest_picture() {
         let mut notes = Vec::new();
-            let mut dropped = Vec::new();
-            for n in 0..4 {
-                dropped.extend(push(&mut notes, Note {
+        let mut dropped = Vec::new();
+        for n in 0..4 {
+            dropped.extend(push(
+                &mut notes,
+                Note {
                     id: uuid::Uuid::new_v4().simple().to_string(),
                     title: n.to_string(),
                     message: String::new(),
                     at: n,
-                    image: if n == 0 { "old.jpg".into() } else { String::new() },
-                    fade: 1.0,
-                    closing: false,
-                }, 3));
-            }
+                    image: if n == 0 {
+                        "old.jpg".into()
+                    } else {
+                        String::new()
+                    },
+                    dismissed_at: None,
+                },
+                3,
+            ));
+        }
         assert_eq!(notes.len(), 3);
         assert_eq!(notes[0].title, "1");
         assert_eq!(dropped, vec!["old.jpg".to_string()]);
@@ -283,8 +355,26 @@ mod tests {
 
     #[test]
     fn zero_keeps_no_notices() {
-        let mut notes = vec![Note { id: uuid::Uuid::new_v4().simple().to_string(), title: "a".into(), message: String::new(), at: 1, image: "a.jpg".into(), fade: 1.0, closing: false }];
-        let dropped = push(&mut notes, Note { id: uuid::Uuid::new_v4().simple().to_string(), title: "b".into(), message: String::new(), at: 2, image: String::new(), fade: 1.0, closing: false }, 0);
+        let mut notes = vec![Note {
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            title: "a".into(),
+            message: String::new(),
+            at: 1,
+            image: "a.jpg".into(),
+            dismissed_at: None,
+        }];
+        let dropped = push(
+            &mut notes,
+            Note {
+                id: uuid::Uuid::new_v4().simple().to_string(),
+                title: "b".into(),
+                message: String::new(),
+                at: 2,
+                image: String::new(),
+                dismissed_at: None,
+            },
+            0,
+        );
         assert!(notes.is_empty());
         assert_eq!(dropped, vec!["a.jpg".to_string()]);
     }
@@ -292,8 +382,22 @@ mod tests {
     #[test]
     fn dismiss_removes_that_notice_only() {
         let mut notes = vec![
-            Note { id: uuid::Uuid::new_v4().simple().to_string(), title: "a".into(), message: String::new(), at: 1, image: "a.jpg".into(), fade: 1.0, closing: false },
-            Note { id: uuid::Uuid::new_v4().simple().to_string(), title: "b".into(), message: String::new(), at: 2, image: String::new(), fade: 1.0, closing: false },
+            Note {
+                id: uuid::Uuid::new_v4().simple().to_string(),
+                title: "a".into(),
+                message: String::new(),
+                at: 1,
+                image: "a.jpg".into(),
+                dismissed_at: None,
+            },
+            Note {
+                id: uuid::Uuid::new_v4().simple().to_string(),
+                title: "b".into(),
+                message: String::new(),
+                at: 2,
+                image: String::new(),
+                dismissed_at: None,
+            },
         ];
         assert_eq!(dismiss(&mut notes, 0).as_deref(), Some("a.jpg"));
         assert_eq!(notes.len(), 1);

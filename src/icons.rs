@@ -1,7 +1,455 @@
-// Copyright (C) 2026 yrmuq
+// Copyright (C) 2026 yrmuq.
 // SPDX-License-Identifier: GPL-3.0-or-later
-
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+
+const SVG_CACHE_LIMIT: usize = 16;
+const SVG_CACHE_BYTES: usize = 256 * 1024;
+
+thread_local! {
+    static SVG_IMAGES: RefCell<Vec<(Vec<u8>, iced::widget::svg::Handle)>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn svg_image(data: &[u8]) -> Option<iced::widget::svg::Handle> {
+    cached_svg(data, || {
+        Some(iced::widget::svg::Handle::from_memory(data.to_vec()))
+    })
+}
+
+fn cached_svg(
+    data: &[u8],
+    decode: impl FnOnce() -> Option<iced::widget::svg::Handle>,
+) -> Option<iced::widget::svg::Handle> {
+    if let Some(image) = SVG_IMAGES.with(|images| {
+        images
+            .borrow()
+            .iter()
+            .find(|(source, _)| source.as_slice() == data)
+            .map(|(_, image)| image.clone())
+    }) {
+        return Some(image);
+    }
+    let image = decode()?;
+    if data.len() <= SVG_CACHE_BYTES {
+        SVG_IMAGES.with(|images| {
+            let mut images = images.borrow_mut();
+            while images.len() >= SVG_CACHE_LIMIT
+                || images.iter().map(|(source, _)| source.len()).sum::<usize>() + data.len()
+                    > SVG_CACHE_BYTES
+            {
+                images.remove(0);
+            }
+            images.push((data.to_vec(), image.clone()));
+        });
+    }
+    Some(image)
+}
+
+#[derive(Clone)]
+pub enum Graphic {
+    Vector(iced::widget::svg::Handle),
+    Bitmap(iced::widget::image::Handle),
+}
+
+#[derive(Clone)]
+pub struct ThemeIcon {
+    pub image: Graphic,
+    pub tint: bool,
+}
+pub fn theme_icon(name: &str) -> Option<ThemeIcon> {
+    let path = locate_icon(name)?;
+    let tint = should_tint(&path);
+    let image = load_image(&path)?;
+    Some(ThemeIcon { image, tint })
+}
+
+pub fn source_format(name: &str) -> Option<String> {
+    locate_icon(name)?
+        .extension()?
+        .to_str()
+        .map(str::to_uppercase)
+}
+
+fn locate_icon(name: &str) -> Option<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    let flatpak = crate::config::in_flatpak();
+    let roots = icon_roots(flatpak);
+    let theme = icon_theme_name();
+    find_icon_in_roots(&theme, name, &roots, flatpak, &mut seen)
+        .or_else(|| find_icon_in_roots("breeze", name, &roots, flatpak, &mut seen))
+        .or_else(|| find_icon_in_roots("hicolor", name, &roots, flatpak, &mut seen))
+}
+
+fn icon_theme_name() -> String {
+    for path in kdeglobals_paths() {
+        if let Some(name) = ini_value(&path, "Icons", "Theme") {
+            if !name.is_empty() && name != "hicolor" {
+                return name;
+            }
+        }
+    }
+    for path in gtk_settings_paths() {
+        if let Some(name) = ini_value(&path, "Settings", "gtk-icon-theme-name") {
+            if !name.is_empty() {
+                return name;
+            }
+        }
+    }
+    "breeze".into()
+}
+
+fn kdeglobals_paths() -> [PathBuf; 2] {
+    [
+        crate::config::desktop_config_dir().join("kdeglobals"),
+        crate::config::home().join(".config").join("kdeglobals"),
+    ]
+}
+
+fn gtk_settings_paths() -> [PathBuf; 2] {
+    [
+        crate::config::desktop_config_dir()
+            .join("gtk-3.0")
+            .join("settings.ini"),
+        crate::config::home()
+            .join(".config")
+            .join("gtk-3.0")
+            .join("settings.ini"),
+    ]
+}
+
+fn icon_roots(flatpak: bool) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(home) = std::env::var_os("XDG_DATA_HOME") {
+        roots.push(PathBuf::from(home).join("icons"));
+    }
+    roots.push(
+        crate::config::home()
+            .join(".local")
+            .join("share")
+            .join("icons"),
+    );
+    roots.push(crate::config::home().join(".icons"));
+    if flatpak {
+        roots.push(PathBuf::from("/run/host/user-share/icons"));
+        roots.push(PathBuf::from("/run/host/share/icons"));
+    }
+    if let Some(paths) = std::env::var_os("XDG_DATA_DIRS") {
+        for dir in std::env::split_paths(&paths) {
+            roots.push(dir.join("icons"));
+        }
+    }
+    roots.push(PathBuf::from("/usr/share/icons"));
+    roots.push(PathBuf::from("/usr/local/share/icons"));
+    roots
+}
+
+fn remap_host_icon_path(target: &Path) -> Option<PathBuf> {
+    if let Ok(rest) = target.strip_prefix("/usr/share/icons") {
+        return Some(Path::new("/run/host/share/icons").join(rest));
+    }
+    if let Some(host_data) = std::env::var_os("HOST_XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+    {
+        if let Ok(rest) = target.strip_prefix(host_data.join("icons")) {
+            return Some(Path::new("/run/host/user-share/icons").join(rest));
+        }
+    }
+    let user_icons = crate::config::home()
+        .join(".local")
+        .join("share")
+        .join("icons");
+    if let Ok(rest) = target.strip_prefix(&user_icons) {
+        return Some(Path::new("/run/host/user-share/icons").join(rest));
+    }
+    None
+}
+
+fn resolve_host_path(path: &Path, flatpak: bool) -> Option<PathBuf> {
+    if !flatpak {
+        return Some(path.to_path_buf());
+    }
+    use std::path::Component;
+    // Resolve component-by-component so absolute symlinks inside /run/host/* are remapped.
+    let mut parts: Vec<std::ffi::OsString> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::RootDir => parts.push(std::ffi::OsString::from("/")),
+            Component::CurDir => {}
+            Component::ParentDir => parts.push(std::ffi::OsString::from("..")),
+            Component::Normal(segment) => parts.push(segment.to_os_string()),
+            Component::Prefix(_) => parts.push(component.as_os_str().to_os_string()),
+        }
+    }
+    let mut current = PathBuf::new();
+    let mut index = 0;
+    let mut hops = 0;
+    while index < parts.len() {
+        let part = &parts[index];
+        index += 1;
+        if part == ".." {
+            current.pop();
+            continue;
+        }
+        current.push(part);
+        let next_path = match std::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let target = std::fs::read_link(&current).ok()?;
+                if target.is_absolute() {
+                    Some(remap_host_icon_path(&target).unwrap_or(target))
+                } else {
+                    Some(
+                        current
+                            .parent()
+                            .unwrap_or_else(|| Path::new("/"))
+                            .join(target),
+                    )
+                }
+            }
+            Ok(_) => None,
+            Err(_) => remap_host_icon_path(&current).filter(|remapped| remapped != &current),
+        };
+        if let Some(next) = next_path {
+            hops += 1;
+            if hops > 32 {
+                return None;
+            }
+            let mut rebuilt: Vec<std::ffi::OsString> = Vec::new();
+            for component in next.components() {
+                match component {
+                    Component::RootDir => rebuilt.push(std::ffi::OsString::from("/")),
+                    Component::CurDir => {}
+                    Component::ParentDir => rebuilt.push(std::ffi::OsString::from("..")),
+                    Component::Normal(segment) => rebuilt.push(segment.to_os_string()),
+                    Component::Prefix(_) => rebuilt.push(component.as_os_str().to_os_string()),
+                }
+            }
+            rebuilt.extend_from_slice(&parts[index..]);
+            parts = rebuilt;
+            current.clear();
+            index = 0;
+        }
+    }
+    Some(current)
+}
+
+fn resolve_icon_file(path: &Path, flatpak: bool) -> Option<PathBuf> {
+    if !flatpak {
+        return path.is_file().then(|| path.to_path_buf());
+    }
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_file() {
+        return Some(path.to_path_buf());
+    }
+    if meta.file_type().is_symlink() {
+        let resolved = resolve_host_path(path, true)?;
+        return resolved.is_file().then_some(resolved);
+    }
+    None
+}
+
+fn find_icon_in_roots(
+    theme: &str,
+    name: &str,
+    roots: &[PathBuf],
+    flatpak: bool,
+    seen: &mut std::collections::HashSet<String>,
+) -> Option<PathBuf> {
+    if theme.is_empty() || !seen.insert(theme.to_string()) {
+        return None;
+    }
+    let mut theme_roots = Vec::new();
+    for base in roots {
+        let candidate = base.join(theme);
+        if let Some(resolved) = resolve_host_path(&candidate, flatpak) {
+            if resolved.is_dir() && !theme_roots.contains(&resolved) {
+                theme_roots.push(resolved);
+            }
+        }
+    }
+    if theme_roots.is_empty() {
+        return None;
+    }
+    let mut dirs = Vec::new();
+    let mut seen_dirs = std::collections::HashSet::new();
+    let mut inherits = Vec::new();
+    let mut seen_inherits = std::collections::HashSet::new();
+    for root in &theme_roots {
+        if let Some(index_path) = resolve_icon_file(&root.join("index.theme"), flatpak) {
+            let index = parse_index(&index_path);
+            for dir in index.dirs {
+                if seen_dirs.insert(dir.rel.clone()) {
+                    dirs.push(dir);
+                }
+            }
+            for parent in index.inherits {
+                if seen_inherits.insert(parent.clone()) {
+                    inherits.push(parent);
+                }
+            }
+        }
+    }
+    dirs.sort_by_key(|dir| {
+        if dir.size == 22 && !dir.scalable {
+            0
+        } else if dir.scalable {
+            80
+        } else {
+            (dir.size - 22).abs().min(70)
+        }
+    });
+    for root in &theme_roots {
+        for dir in &dirs {
+            let Some(subdir) = resolve_host_path(&root.join(&dir.rel), flatpak) else {
+                continue;
+            };
+            if !subdir.is_dir() {
+                continue;
+            }
+            for ext in ["svg", "png"] {
+                let candidate = subdir.join(format!("{name}.{ext}"));
+                if let Some(found) = resolve_icon_file(&candidate, flatpak) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    for parent in inherits {
+        if let Some(found) = find_icon_in_roots(&parent, name, roots, flatpak, seen) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+struct ThemeIndex {
+    inherits: Vec<String>,
+    dirs: Vec<IconDir>,
+}
+
+struct IconDir {
+    rel: String,
+    size: i32,
+    scalable: bool,
+}
+
+fn parse_index(path: &Path) -> ThemeIndex {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return ThemeIndex {
+            inherits: vec!["hicolor".into()],
+            dirs: Vec::new(),
+        };
+    };
+    let mut section = String::new();
+    let mut inherits = Vec::new();
+    let mut directories = Vec::new();
+    let mut sizes = std::collections::HashMap::<String, (i32, bool)>::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].to_string();
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+        if section == "Icon Theme" && key == "Inherits" {
+            inherits = value
+                .split(',')
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+                .collect();
+        } else if section == "Icon Theme" && key == "Directories" {
+            directories = value
+                .split(',')
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+                .collect();
+        } else if key == "Size" {
+            if let Ok(size) = value.parse() {
+                sizes.entry(section.clone()).or_insert((size, false)).0 = size;
+            }
+        } else if key == "Type" && value.eq_ignore_ascii_case("Scalable") {
+            sizes.entry(section.clone()).or_insert((128, true)).1 = true;
+        }
+    }
+    let dirs = directories
+        .into_iter()
+        .map(|rel| {
+            let (size, scalable) = sizes.get(&rel).copied().unwrap_or((22, false));
+            IconDir {
+                rel,
+                size,
+                scalable,
+            }
+        })
+        .collect();
+    if inherits.is_empty() {
+        inherits.push("hicolor".into());
+    }
+    ThemeIndex { inherits, dirs }
+}
+
+fn ini_value(path: &Path, section_name: &str, key_name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut section = String::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].to_string();
+            continue;
+        }
+        if section == section_name {
+            if let Some((key, value)) = line.split_once('=') {
+                if key.trim() == key_name {
+                    return Some(value.trim().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn should_tint(path: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    if bytes.starts_with(b"\x89PNG") {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
+    if text.contains("currentcolor") || text.contains("colorscheme-") {
+        return true;
+    }
+    let mut colors = std::collections::HashSet::new();
+    for key in ["fill=\"", "fill:", "stroke=\"", "stroke:"] {
+        let mut rest = text.as_str();
+        while let Some(index) = rest.find(key) {
+            rest = &rest[index + key.len()..];
+            let color: String = rest
+                .chars()
+                .take_while(|c| !matches!(c, '"' | ';' | ' ' | '\n' | ','))
+                .collect();
+            if color.is_empty() || color == "none" || color == "transparent" {
+                continue;
+            }
+            colors.insert(color);
+        }
+    }
+    colors.len() <= 1
+}
+
+fn load_image(path: &Path) -> Option<Graphic> {
+    if path.extension()?.to_str()?.eq_ignore_ascii_case("svg") {
+        svg_image(&std::fs::read(path).ok()?).map(Graphic::Vector)
+    } else {
+        Some(Graphic::Bitmap(iced::widget::image::Handle::from_path(
+            path,
+        )))
+    }
+}
 
 pub fn asset_path(name: &str) -> PathBuf {
     if let Ok(dir) = std::env::var("YOIN_ASSETS") {
@@ -16,7 +464,10 @@ pub fn asset_path(name: &str) -> PathBuf {
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            for candidate in [dir.join("assets").join(name), dir.join("../share/yoin").join(name)] {
+            for candidate in [
+                dir.join("assets").join(name),
+                dir.join("../share/yoin").join(name),
+            ] {
                 if candidate.is_file() {
                     return candidate;
                 }
@@ -43,12 +494,16 @@ pub fn load_tray_icon(path: &Path) -> Option<ksni::Icon> {
         png::ColorType::Rgb => rgb_to_argb(bytes),
         _ => return None,
     };
-    Some(ksni::Icon { width, height, data })
+    Some(ksni::Icon {
+        width,
+        height,
+        data,
+    })
 }
 
 fn rgba_to_argb(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
-    for px in bytes.chunks_exact(4) {
+    for px in bytes.as_chunks::<4>().0 {
         out.extend_from_slice(&[px[3], px[0], px[1], px[2]]);
     }
     out
@@ -56,22 +511,30 @@ fn rgba_to_argb(bytes: &[u8]) -> Vec<u8> {
 
 fn rgb_to_argb(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len() / 3 * 4);
-    for px in bytes.chunks_exact(3) {
+    for px in bytes.as_chunks::<3>().0 {
         out.extend_from_slice(&[255, px[0], px[1], px[2]]);
     }
     out
 }
 
-pub struct ThemeIcon {
-    pub image: slint::Image,
-    pub tint: bool,
-}
-
 pub const BUTTON_ICONS: &[(&str, u32)] = &[
-    ("", 80), ("light", 81), ("switch", 82), ("lock", 83),
-    ("alarm_control_panel", 84), ("climate", 85), ("cover", 86), ("fan", 87),
-    ("media_player", 88), ("script", 89), ("automation", 90), ("siren", 91),
-    ("remote", 92), ("valve", 93), ("group", 94), ("camera", 95), ("door", 96),
+    ("", 80),
+    ("light", 81),
+    ("switch", 82),
+    ("lock", 83),
+    ("alarm_control_panel", 84),
+    ("climate", 85),
+    ("cover", 86),
+    ("fan", 87),
+    ("media_player", 88),
+    ("script", 89),
+    ("automation", 90),
+    ("siren", 91),
+    ("remote", 92),
+    ("valve", 93),
+    ("group", 94),
+    ("camera", 95),
+    ("door", 96),
 ];
 
 fn bundled(name: &str) -> Option<&'static [u8]> {
@@ -105,19 +568,6 @@ fn bundled(name: &str) -> Option<&'static [u8]> {
     })
 }
 
-pub fn button_icon(kind: &str, on: bool, edge: u32) -> Option<ThemeIcon> {
-    for name in icon_candidates(kind, on) {
-        let Some(bytes) = bundled(name) else { continue };
-        let image = if *name == "reverse" {
-            turn_on_side(svg_image(bytes, edge)?)
-        } else {
-            slint::Image::load_from_svg_data(bytes).ok()?
-        };
-        return Some(ThemeIcon { image, tint: should_tint_bytes(bytes) });
-    }
-    None
-}
-
 fn icon_candidates(kind: &str, on: bool) -> &'static [&'static str] {
     match (kind, on) {
         ("light", false) => &["flashlight-off", "brightness-low"],
@@ -149,211 +599,19 @@ fn icon_candidates(kind: &str, on: bool) -> &'static [&'static str] {
     }
 }
 
-pub fn theme_icon(name: &str) -> Option<ThemeIcon> {
-    let path = locate_icon(name)?;
-    let tint = should_tint(&path);
-    let image = load_slint_image(&path)?;
-    Some(ThemeIcon { image, tint })
-}
-
-fn locate_icon(name: &str) -> Option<PathBuf> {
-    let mut seen = std::collections::HashSet::new();
-    let theme = icon_theme_name();
-    let roots = icon_roots();
-    find_icon(&roots, &theme, name, &mut seen)
-        .or_else(|| find_icon(&roots, "breeze", name, &mut seen))
-        .or_else(|| find_icon(&roots, "hicolor", name, &mut seen))
-}
-
-pub fn file_format(path: &Path) -> &'static str {
-    match path.extension().and_then(|ext| ext.to_str()).map(|ext| ext.to_ascii_lowercase()).as_deref() {
-        Some("svg") => "svg",
-        Some("png") => "png",
-        _ => "other",
-    }
-}
-
-pub fn describe_icon(name: &str) -> String {
-    match locate_icon(name) {
-        Some(path) => format!("{name} - {}", file_format(&path)),
-        None => format!("{name} - нет"),
-    }
-}
-
-pub fn chosen_icon_name(kind: &str, on: bool) -> Option<&'static str> {
-    icon_candidates(kind, on).iter().copied().find(|name| bundled(name).is_some())
-}
-
-fn icon_theme_name() -> String {
-    for path in kdeglobals_paths() {
-        if let Some(name) = ini_value(&path, "Icons", "Theme") {
-            if !name.is_empty() && name != "hicolor" {
-                return name;
-            }
-        }
-    }
-    let gtk = crate::config::home().join(".config").join("gtk-3.0").join("settings.ini");
-    if let Some(name) = ini_value(&gtk, "Settings", "gtk-icon-theme-name") {
-        if !name.is_empty() {
-            return name;
-        }
-    }
-    "breeze".into()
-}
-
-fn kdeglobals_paths() -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    if crate::config::in_flatpak() {
-        let host_config = std::env::var_os("HOST_XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| crate::config::home().join(".config"));
-        paths.push(host_config.join("kdeglobals"));
-    }
-    paths.push(crate::config::config_dir().with_file_name("kdeglobals"));
-    paths.push(crate::config::home().join(".config").join("kdeglobals"));
-    paths
-}
-
-fn icon_roots() -> Vec<PathBuf> {
-    let mut roots = Vec::new();
-    if crate::config::in_flatpak() {
-        roots.extend([
-            PathBuf::from("/run/host/user-share/icons"),
-            crate::config::home().join(".icons"),
-            PathBuf::from("/run/host/share/icons"),
-        ]);
-    }
-    if let Some(home) = std::env::var_os("XDG_DATA_HOME") {
-        roots.push(PathBuf::from(home).join("icons"));
-    }
-    roots.push(crate::config::home().join(".local").join("share").join("icons"));
-    roots.push(crate::config::home().join(".icons"));
-    if let Some(paths) = std::env::var_os("XDG_DATA_DIRS") {
-        for dir in std::env::split_paths(&paths) {
-            roots.push(dir.join("icons"));
-        }
-    }
-    roots.push(PathBuf::from("/usr/share/icons"));
-    roots.push(PathBuf::from("/usr/local/share/icons"));
-    roots
-}
-
-fn find_icon(
-    roots: &[PathBuf],
-    theme: &str,
-    name: &str,
-    seen: &mut std::collections::HashSet<String>,
-) -> Option<PathBuf> {
-    if theme.is_empty() || theme == "." || theme == ".." || theme.contains(['/', '\\'])
-        || !seen.insert(theme.to_string())
-    {
-        return None;
-    }
-    let theme_roots: Vec<_> = roots.iter().map(|root| root.join(theme)).collect();
-    let index = theme_roots.iter().map(|dir| dir.join("index.theme")).find(|path| path.is_file())?;
-    let ThemeIndex { inherits, mut dirs } = parse_index(&index);
-    dirs.sort_by_key(|dir| if dir.size == 22 && !dir.scalable { 0 } else if dir.scalable { 80 } else { dir.size.abs_diff(22).min(70) });
-    for dir in &dirs {
-        for root in &theme_roots {
-            for ext in ["svg", "png"] {
-                let path = root.join(&dir.rel).join(format!("{name}.{ext}"));
-                if path.is_file() {
-                    return Some(path);
-                }
-            }
-        }
-    }
-    for parent in inherits {
-        if let Some(found) = find_icon(roots, &parent, name, seen) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-struct ThemeIndex {
-    inherits: Vec<String>,
-    dirs: Vec<IconDir>,
-}
-
-struct IconDir {
-    rel: String,
-    size: i32,
-    scalable: bool,
-}
-
-fn parse_index(path: &Path) -> ThemeIndex {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return ThemeIndex { inherits: vec!["hicolor".into()], dirs: Vec::new() };
-    };
-    let mut section = String::new();
-    let mut inherits = Vec::new();
-    let mut directories = Vec::new();
-    let mut sizes = std::collections::HashMap::<String, (i32, bool)>::new();
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.starts_with('[') && line.ends_with(']') {
-            section = line[1..line.len() - 1].to_string();
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else { continue };
-        let key = key.trim();
-        let value = value.trim();
-        if section == "Icon Theme" && key == "Inherits" {
-            inherits = value.split(',').map(|item| item.trim().to_string()).filter(|item| !item.is_empty()).collect();
-        } else if section == "Icon Theme" && matches!(key, "Directories" | "ScaledDirectories") {
-            directories.extend(value.split(',').map(str::trim).filter(|item| {
-                !item.is_empty() && Path::new(item).components().all(|part| matches!(part, std::path::Component::Normal(_)))
-            }).map(str::to_owned));
-        } else if key == "Size" {
-            if let Ok(size) = value.parse() {
-                sizes.entry(section.clone()).or_insert((size, false)).0 = size;
-            }
-        } else if key == "Type" && value.eq_ignore_ascii_case("Scalable") {
-            sizes.entry(section.clone()).or_insert((128, true)).1 = true;
-        }
-    }
-    let dirs = directories.into_iter().map(|rel| {
-        let (size, scalable) = sizes.get(&rel).copied().unwrap_or((22, false));
-        IconDir { rel, size, scalable }
-    }).collect();
-    if inherits.is_empty() {
-        inherits.push("hicolor".into());
-    }
-    ThemeIndex { inherits, dirs }
-}
-
-fn ini_value(path: &Path, section_name: &str, key_name: &str) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let mut section = String::new();
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.starts_with('[') && line.ends_with(']') {
-            section = line[1..line.len() - 1].to_string();
-            continue;
-        }
-        if section == section_name {
-            if let Some(value) = line.strip_prefix(&format!("{key_name}=")) {
-                return Some(value.trim().to_string());
-            }
-        }
-    }
-    None
-}
-
-fn should_tint(path: &Path) -> bool {
-    let Ok(bytes) = std::fs::read(path) else { return false };
-    should_tint_bytes(&bytes)
-}
-
 fn should_tint_bytes(bytes: &[u8]) -> bool {
     if bytes.starts_with(b"\x89PNG") {
         return false;
     }
     let text = String::from_utf8_lossy(bytes).to_ascii_lowercase();
     // Breeze status badges carry meaning in their positive/negative/warning colors.
-    if ["colorscheme-positivetext", "colorscheme-negativetext", "colorscheme-neutraltext"]
-        .iter().any(|role| text.contains(role))
+    if [
+        "colorscheme-positivetext",
+        "colorscheme-negativetext",
+        "colorscheme-neutraltext",
+    ]
+    .iter()
+    .any(|role| text.contains(role))
     {
         return false;
     }
@@ -365,7 +623,10 @@ fn should_tint_bytes(bytes: &[u8]) -> bool {
         let mut rest = text.as_str();
         while let Some(index) = rest.find(key) {
             rest = &rest[index + key.len()..];
-            let color: String = rest.chars().take_while(|c| !matches!(c, '"' | ';' | ' ' | '\n' | ',')).collect();
+            let color: String = rest
+                .chars()
+                .take_while(|c| !matches!(c, '"' | ';' | ' ' | '\n' | ','))
+                .collect();
             if color.is_empty() || color == "none" || color == "transparent" {
                 continue;
             }
@@ -375,173 +636,162 @@ fn should_tint_bytes(bytes: &[u8]) -> bool {
     colors.len() <= 1
 }
 
-fn turn_on_side(image: slint::Image) -> slint::Image {
-    let Some(buffer) = image.to_rgba8() else { return image };
-    let width = buffer.width();
-    let height = buffer.height();
-    if width == 0 || height == 0 {
-        return image;
-    }
-    let src = buffer.as_bytes();
-    let mut dst = vec![0u8; src.len()];
-    for y in 0..height {
-        for x in 0..width {
-            let nx = height - 1 - y;
-            let ny = x;
-            let from = ((y * width + x) * 4) as usize;
-            let to = ((ny * height + nx) * 4) as usize;
-            dst[to..to + 4].copy_from_slice(&src[from..from + 4]);
-        }
-    }
-    let turned = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&dst, height, width);
-    slint::Image::from_rgba8(turned)
-}
-
-fn load_slint_image(path: &Path) -> Option<slint::Image> {
-    let bytes = std::fs::read(path).ok()?;
-    if bytes.starts_with(b"\x89PNG") {
-        return png_image(&bytes);
-    }
-    if bytes.windows(4).any(|mark| mark == *b"<svg") || bytes.starts_with(b"<?xml") {
-        return slint::Image::load_from_svg_data(&bytes).ok();
-    }
-    slint::Image::load_from_path(path).ok()
-}
-
-fn png_image(bytes: &[u8]) -> Option<slint::Image> {
-    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
-    let mut reader = decoder.read_info().ok()?;
-    let mut buf = vec![0; reader.output_buffer_size()?];
-    let info = reader.next_frame(&mut buf).ok()?;
-    let pixels = &buf[..info.buffer_size()];
-    let rgba = match info.color_type {
-        png::ColorType::Rgba => pixels.to_vec(),
-        png::ColorType::Rgb => {
-            let mut out = Vec::with_capacity(pixels.len() / 3 * 4);
-            for px in pixels.chunks_exact(3) {
-                out.extend_from_slice(&[px[0], px[1], px[2], 255]);
-            }
-            out
-        }
-        _ => return None,
+pub fn tray(dark: bool) -> Vec<ksni::Icon> {
+    let file = if dark {
+        "tray-light.png"
+    } else {
+        "tray-dark.png"
     };
-    let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, info.width, info.height);
-    Some(slint::Image::from_rgba8(buffer))
+    load_tray_icon(&asset_path(file))
+        .or_else(|| load_tray_icon(&asset_path("icon.png")))
+        .into_iter()
+        .collect()
 }
-
-fn svg_image(bytes: &[u8], edge: u32) -> Option<slint::Image> {
-    let tree = resvg::usvg::Tree::from_data(
-        bytes,
-        &resvg::usvg::Options::default(),
-        &resvg::usvg::Resolvers::default(),
-    ).ok()?;
-    let size = tree.size();
-    let source = size.width().max(size.height()).max(1.0);
-    // Draw at the size the screen will show, so the bitmap is not scaled afterwards.
-    let scale = edge.max(1) as f32 / source;
-    let width = (size.width() * scale).ceil().max(1.0) as u32;
-    let height = (size.height() * scale).ceil().max(1.0) as u32;
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
-    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
-    let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(pixmap.data(), width, height);
-    Some(slint::Image::from_rgba8(buffer))
+pub fn button(kind: &str, on: bool, ink: crate::theme::Rgb) -> Option<(&'static str, ThemeIcon)> {
+    let (name, bytes) = icon_candidates(kind, on)
+        .iter()
+        .find_map(|name| bundled(name).map(|b| (*name, b)))?;
+    let tint = should_tint_bytes(bytes);
+    // Rotate within the viewBox. A widget transform can clip the switch in tiny-skia.
+    let image = if name == "reverse" {
+        let svg = std::str::from_utf8(bytes).ok()?.replacen(
+            "<path",
+            r#"<path transform="rotate(90 11 11)""#,
+            1,
+        );
+        svg_image(svg.as_bytes())?
+    } else if !tint {
+        // Preserve Breeze status colors, replacing only the default foreground.
+        let svg = std::str::from_utf8(bytes).ok()?.replace(
+            "#232629",
+            &format!("#{:02x}{:02x}{:02x}", ink.r, ink.g, ink.b),
+        );
+        svg_image(svg.as_bytes())?
+    } else {
+        svg_image(bytes)?
+    };
+    Some((
+        name,
+        ThemeIcon {
+            image: Graphic::Vector(image),
+            tint,
+        },
+    ))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn host_theme_uses_icon_overrides_and_system_files_with_one_index() {
-        let base = std::env::temp_dir().join(format!("yoin-theme-{}", uuid::Uuid::new_v4()));
-        let roots = [base.join("user"), base.join("system")];
-        let user = roots[0].join("Chosen/22x22/actions");
-        let system = roots[1].join("Chosen/22x22/actions");
-        for directory in [&user, &system] {
-            std::fs::create_dir_all(directory).unwrap();
+    fn svg_cache_reuses_images_and_bounds_retained_data() {
+        SVG_IMAGES.with(|images| images.borrow_mut().clear());
+        let loads = std::cell::Cell::new(0);
+        let decode = || {
+            loads.set(loads.get() + 1);
+            Some(iced::widget::svg::Handle::from_memory(vec![]))
+        };
+        assert!(cached_svg(b"first", decode).is_some());
+        assert!(cached_svg(b"first", decode).is_some());
+        assert_eq!(loads.get(), 1);
+        for index in 0..=SVG_CACHE_LIMIT {
+            assert!(cached_svg(&[index as u8], decode).is_some());
         }
-        let index = "[Icon Theme]\nDirectories=22x22/actions\n[22x22/actions]\nSize=22\n";
-        std::fs::write(roots[1].join("Chosen/index.theme"), index).unwrap();
-        std::fs::write(user.join("configure.svg"), "").unwrap();
-        std::fs::write(system.join("configure.svg"), "").unwrap();
-        std::fs::write(system.join("window-pin.svg"), "").unwrap();
-
-        for (name, expected) in [
-            ("configure", user.join("configure.svg")),
-            ("window-pin", system.join("window-pin.svg")),
-        ] {
-            assert_eq!(find_icon(&roots, "Chosen", name, &mut Default::default()), Some(expected));
-        }
-        std::fs::remove_dir_all(base).unwrap();
+        SVG_IMAGES.with(|images| assert_eq!(images.borrow().len(), SVG_CACHE_LIMIT));
+        let before = loads.get();
+        assert!(cached_svg(b"first", decode).is_some());
+        assert_eq!(loads.get(), before + 1);
+        let oversized = vec![0; SVG_CACHE_BYTES + 1];
+        let before = loads.get();
+        assert!(cached_svg(&oversized, decode).is_some());
+        assert!(cached_svg(&oversized, decode).is_some());
+        assert_eq!(loads.get(), before + 2);
+        let large = vec![1; SVG_CACHE_BYTES / 2 + 1];
+        let other = vec![2; SVG_CACHE_BYTES / 2 + 1];
+        assert!(cached_svg(&large, decode).is_some());
+        assert!(cached_svg(&other, decode).is_some());
+        SVG_IMAGES.with(|images| assert_eq!(images.borrow().len(), 1));
+        assert!(cached_svg(b"invalid", || None).is_none());
+        SVG_IMAGES.with(|images| {
+            let images = images.borrow();
+            assert!(images.len() <= SVG_CACHE_LIMIT);
+            assert!(
+                images.iter().map(|(source, _)| source.len()).sum::<usize>() <= SVG_CACHE_BYTES
+            );
+            assert!(!images.iter().any(|(source, _)| source == b"invalid"));
+        });
+        SVG_IMAGES.with(|images| images.borrow_mut().clear());
+    }
+    #[test]
+    fn flatpak_searches_user_and_system_host_icons_before_runtime_icons() {
+        let roots = icon_roots(true);
+        let user = Path::new("/run/host/user-share/icons");
+        let system = Path::new("/run/host/share/icons");
+        let runtime = Path::new("/usr/share/icons");
+        let position = |path: &Path| roots.iter().position(|root| root == path).unwrap();
+        assert!(position(user) < position(system));
+        assert!(position(system) < position(runtime));
+        assert!(!icon_roots(false)
+            .iter()
+            .any(|root| root == user || root == system));
     }
 
     #[test]
-    fn bundled_home_assistant_choices_render_without_a_system_theme() {
-        for (kind, _) in BUTTON_ICONS {
-            for on in [false, true] {
-                let icon = button_icon(kind, on, 44).unwrap_or_else(|| panic!("missing {kind}: {on}"));
-                assert!(icon.image.size().width > 0);
+    fn flatpak_remaps_host_symlinks_and_searches_all_matching_theme_roots() {
+        assert_eq!(
+            remap_host_icon_path(Path::new(
+                "/usr/share/icons/breeze/devices/22/input-mouse.svg"
+            )),
+            Some(PathBuf::from(
+                "/run/host/share/icons/breeze/devices/22/input-mouse.svg"
+            ))
+        );
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("yoin-icons-{}-{stamp}", std::process::id()));
+        let first = base.join("user");
+        let second = base.join("system");
+        std::fs::create_dir_all(first.join("demo/cursors")).unwrap();
+        std::fs::write(
+            first.join("demo/index.theme"),
+            "[Icon Theme]
+Directories=cursors
+",
+        )
+        .unwrap();
+        std::fs::create_dir_all(second.join("demo/devices/22")).unwrap();
+        std::fs::write(
+            second.join("demo/index.theme"),
+            "[Icon Theme]
+Directories=devices/22
+[devices/22]
+Size=22
+",
+        )
+        .unwrap();
+        let icon = second.join("demo/devices/22/input-mouse.svg");
+        std::fs::write(&icon, "<svg/>").unwrap();
+        let mut seen = std::collections::HashSet::new();
+        let found = find_icon_in_roots("demo", "input-mouse", &[first, second], false, &mut seen);
+        assert_eq!(found, Some(icon));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn button_states() {
+        let ink = crate::theme::Rgb {
+            r: 200,
+            g: 200,
+            b: 200,
+        };
+        for (kind, _) in BUTTON_ICONS.iter().skip(1) {
+            for active in [true, false] {
+                assert!(button(kind, active, ink).is_some(), "{kind}");
             }
         }
-        assert_eq!(chosen_icon_name("lock", true), Some("object-locked"));
-        assert_eq!(chosen_icon_name("lock", false), Some("object-unlocked"));
-    }
-
-    #[test]
-    fn breeze_pin_is_one_color_and_rasterizes() {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/icons/window-pin.svg");
-        assert!(should_tint(&path));
-        assert!(slint::Image::load_from_svg_data(&std::fs::read(&path).unwrap()).is_ok());
-        let file = std::env::temp_dir().join("yoin-colored.svg");
-        std::fs::write(&file, "<svg><path fill=\"#ff0000\"/><path fill=\"#00ff00\"/></svg>").unwrap();
-        assert!(!should_tint(&file));
-        let _ = std::fs::remove_file(file);
-    }
-
-    #[test]
-    fn alarm_shields_keep_their_full_breeze_status_colors() {
-        for on in [true, false] {
-            let icon = button_icon("alarm_control_panel", on, 44).unwrap();
-            assert!(!icon.tint, "the full-color shield must not be flattened by colorize");
-            let pixels = svg_image(bundled(if on { "security-high" } else { "security-low" }).unwrap(), 88).unwrap().to_rgba8().unwrap();
-            let opaque: Vec<_> = pixels.as_bytes().chunks_exact(4).filter(|p| p[3] > 200).collect();
-            let colored = opaque.iter().filter(|p| if on { p[1] as u16 > p[0] as u16 * 3 / 2 && p[1] > p[2] } else { p[0] as u16 > p[1] as u16 * 3 / 2 && p[0] > p[2] }).count();
-            assert!(colored * 2 > opaque.len(), "the shield itself must be colored, not just a small badge");
-        }
-        assert!(button_icon("light", true, 44).unwrap().tint);
-    }
-
-    #[test]
-    fn svg_raster_matches_the_requested_edge() {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/icons/window-pin.svg");
-        let bytes = std::fs::read(&path).unwrap();
-        let small = svg_image(&bytes, 32).unwrap().to_rgba8().unwrap();
-        let large = svg_image(&bytes, 80).unwrap().to_rgba8().unwrap();
-        assert_eq!(small.width().max(small.height()), 32);
-        assert_eq!(large.width().max(large.height()), 80);
-    }
-
-    #[test]
-    fn file_format_reads_the_extension() {
-        assert_eq!(file_format(Path::new("arrow-up.svg")), "svg");
-        assert_eq!(file_format(Path::new("/usr/share/icons/Papirus/22x22/actions/configure.PNG")), "png");
-        assert_eq!(file_format(Path::new("icon")), "other");
-    }
-
-    #[test]
-    fn sideways_icon_turns_clockwise() {
-        let mut pixels = vec![0u8; 2 * 2 * 4];
-        pixels[0] = 10;
-        let image = slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pixels, 2, 2));
-        let turned = turn_on_side(image).to_rgba8().unwrap();
-        assert_eq!(turned.width(), 2);
-        assert_eq!(turned.as_bytes()[4], 10);
-    }
-
-    #[test]
-    fn switch_uses_the_reverse_icon() {
-        assert_eq!(icon_candidates("switch", false), &["reverse"]);
-        assert_eq!(icon_candidates("switch", true), icon_candidates("input_boolean", false));
-        assert_ne!(icon_candidates("light", false)[0], icon_candidates("light", true)[0]);
+        assert!(!button("alarm_control_panel", true, ink).unwrap().1.tint);
+        assert_eq!(button("switch", true, ink).unwrap().0, "reverse");
+        assert_ne!(tray(false)[0].data, tray(true)[0].data);
     }
 }

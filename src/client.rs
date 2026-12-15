@@ -14,7 +14,11 @@ use crate::ha::{self, Entity};
 #[derive(Debug)]
 pub enum ClientCmd {
     Start(Session),
-    Call { entity: String, state: String },
+    Call {
+        entity: String,
+        state: String,
+        pressed: std::time::Instant,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -26,22 +30,28 @@ pub struct Session {
     pub device_name: String,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum ClientEv {
     Status(u32),
     StatusDetail(u32, String),
     Registered(String),
     Entities(Vec<Entity>),
     State(Entity),
-    Notify { title: String, message: String, image: Option<String> },
-    Shot { id: String, path: String },
+    Notify {
+        title: String,
+        message: String,
+        image: Option<String>,
+    },
+    Shot {
+        id: String,
+        path: String,
+    },
     Connection(u32),
 }
 
 pub fn spawn(mut cmds: mpsc::UnboundedReceiver<ClientCmd>, out: mpsc::UnboundedSender<ClientEv>) {
     tokio::spawn(async move {
         let mut session: Option<Session> = None;
-        let mut calls: Vec<(String, String)> = Vec::new();
         loop {
             if session.is_none() {
                 match cmds.recv().await {
@@ -54,24 +64,27 @@ pub fn spawn(mut cmds: mpsc::UnboundedReceiver<ClientCmd>, out: mpsc::UnboundedS
                 continue;
             }
             let current = session.clone().unwrap();
-            match run_once(current, &mut cmds, &mut calls, &out).await {
+            match run_once(current, &mut cmds, &out).await {
                 Loop::Stop => return,
                 Loop::Wait => {
                     session = None;
-                    calls.clear();
                 }
-                Loop::Retry { session: next, immediate } => {
+                Loop::Retry {
+                    session: next,
+                    immediate,
+                } => {
                     session = Some(next);
                     if !immediate {
-                        tokio::select! {
-                            _ = tokio::time::sleep(Duration::from_secs(5)) => {}
-                            cmd = cmds.recv() => match cmd {
-                                Some(ClientCmd::Start(next)) => {
-                                    calls.clear();
-                                    session = Some(next);
+                        let delay = tokio::time::sleep(Duration::from_secs(5));
+                        tokio::pin!(delay);
+                        loop {
+                            tokio::select! {
+                                _ = &mut delay => break,
+                                cmd = cmds.recv() => match cmd {
+                                    Some(ClientCmd::Start(next)) => {session=Some(next);break;}
+                                    Some(ClientCmd::Call { .. }) => {}
+                                    None => return,
                                 }
-                                Some(ClientCmd::Call { entity, state }) => calls.push((entity, state)),
-                                None => return,
                             }
                         }
                     }
@@ -90,7 +103,6 @@ enum Loop {
 async fn run_once(
     mut session: Session,
     cmds: &mut mpsc::UnboundedReceiver<ClientCmd>,
-    calls: &mut Vec<(String, String)>,
     out: &mpsc::UnboundedSender<ClientEv>,
 ) -> Loop {
     let _ = out.send(ClientEv::Connection(21));
@@ -109,7 +121,14 @@ async fn run_once(
                     }
                 };
                 let _ = out.send(ClientEv::Connection(status));
-                return if wait { Loop::Wait } else { Loop::Retry { session, immediate: false } };
+                return if wait {
+                    Loop::Wait
+                } else {
+                    Loop::Retry {
+                        session,
+                        immediate: false,
+                    }
+                };
             }
         }
     }
@@ -125,7 +144,10 @@ async fn run_once(
         failure => {
             let id = if failure.is_err() { 111 } else { 28 };
             let _ = out.send(ClientEv::Connection(id));
-            return Loop::Retry { session, immediate: false };
+            return Loop::Retry {
+                session,
+                immediate: false,
+            };
         }
     };
     let (mut write, mut read) = socket.split();
@@ -143,6 +165,7 @@ async fn run_once(
     let mut pending: Vec<(i64, &'static str)> = Vec::new();
     let mut service_ids: Vec<(i64, String)> = Vec::new();
     let mut ready = false;
+    let mut ready_at = std::time::Instant::now();
     let mut heartbeat = tokio::time::interval(Duration::from_secs(30));
     heartbeat.tick().await;
     let mut last_received = tokio::time::Instant::now();
@@ -157,14 +180,11 @@ async fn run_once(
             cmd = cmds.recv() => {
                 match cmd {
                     Some(ClientCmd::Start(next)) => {
-                        calls.clear();
                         writer.abort();
                         return Loop::Retry { session: next, immediate: true };
                     }
-                    Some(ClientCmd::Call { entity, state }) => {
-                        if !ready {
-                            calls.push((entity, state));
-                        } else {
+                    Some(ClientCmd::Call { entity, state, pressed }) => {
+                        if ready && pressed >= ready_at {
                             send_service(&tx, &mut next_id, &mut service_ids, out, &entity, &state);
                         }
                     }
@@ -264,11 +284,9 @@ async fn run_once(
                                     let _ = out.send(ClientEv::Entities(list));
                                 }
                                 if pending.is_empty() && !ready {
-                                    ready = true;
+                                    ready_at=std::time::Instant::now();ready = true;
                                     let _ = out.send(ClientEv::Connection(22));
-                                    for (entity, state) in calls.drain(..) {
-                                        send_service(&tx, &mut next_id, &mut service_ids, out, &entity, &state);
-                                    }
+
                                 }
                             }
                             if let Some(pos) = service_ids.iter().position(|(n, _)| *n == id) {
@@ -327,9 +345,19 @@ async fn register(session: &Session) -> Result<String, RegistrationError> {
     if ha::ws_url(&session.url).is_err() {
         return Err(Status(110));
     }
-    let client = reqwest::Client::builder().use_rustls_tls().timeout(Duration::from_secs(15)).build().map_err(|_| Status(114))?;
-    let os_version = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_else(|_| "linux".into());
-    let body = ha::registration_body(&session.device_id, &session.device_name, env!("CARGO_PKG_VERSION"), os_version.trim());
+    let client = reqwest::Client::builder()
+        .use_rustls_tls()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|_| Status(114))?;
+    let os_version =
+        std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_else(|_| "linux".into());
+    let body = ha::registration_body(
+        &session.device_id,
+        &session.device_name,
+        env!("CARGO_PKG_VERSION"),
+        os_version.trim(),
+    );
     let response = client
         .post(url)
         .bearer_auth(&session.token)
@@ -345,7 +373,11 @@ async fn register(session: &Session) -> Result<String, RegistrationError> {
         return Err(Http(code));
     }
     let data: Value = response.json().await.map_err(|_| Status(30))?;
-    data.get("webhook_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| s.to_string()).ok_or(Status(31))
+    data.get("webhook_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .ok_or(Status(31))
 }
 
 #[cfg(test)]
@@ -379,7 +411,7 @@ mod tests {
                 let (out, mut events) = mpsc::unbounded_channel();
                 let worker = tokio::spawn(async move {
                     let session = Session { url, token: "test".into(), webhook_id: "registered".into(), device_id: "test".into(), device_name: "test".into() };
-                    run_once(session, &mut rx, &mut Vec::new(), &out).await;
+                    run_once(session, &mut rx, &out).await;
                 });
                 assert!(matches!(events.recv().await.unwrap(), ClientEv::Connection(21)));
                 assert!(matches!(events.recv().await.unwrap(), ClientEv::Entities(_)));
@@ -402,23 +434,37 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let mut request = [0; 4096];
-            stream.read(&mut request).unwrap();
-            stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            assert!(stream.read(&mut request).unwrap() > 0);
+            stream
+                .write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
         });
         tokio::time::timeout(Duration::from_secs(5), async {
             let (tx, rx) = mpsc::unbounded_channel();
             let (out, mut events) = mpsc::unbounded_channel();
             spawn(rx, out);
-            let mut session = Session { url, token: "invalid".into(), webhook_id: String::new(), device_id: "test".into(), device_name: "test".into() };
+            let mut session = Session {
+                url,
+                token: "invalid".into(),
+                webhook_id: String::new(),
+                device_id: "test".into(),
+                device_name: "test".into(),
+            };
             tx.send(ClientCmd::Start(session.clone())).unwrap();
             while !matches!(events.recv().await.unwrap(), ClientEv::Connection(27)) {}
             session.url = "invalid-address".into();
             session.webhook_id = "registered".into();
             tx.send(ClientCmd::Start(session)).unwrap();
             while !matches!(events.recv().await.unwrap(), ClientEv::Connection(110)) {}
-        }).await.expect("registration rejection stopped the client");
+        })
+        .await
+        .expect("registration rejection stopped the client");
         server.join().unwrap();
     }
 
@@ -466,5 +512,43 @@ mod tests {
             server.await.unwrap();
             drop(tx);
         }).await.expect("client stopped accepting connection settings");
+    }
+    #[tokio::test]
+    async fn stale_commands_never_cross_the_ready_boundary() {
+        tokio::time::timeout(Duration::from_secs(8),async{
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url=format!("http://{}",listener.local_addr().unwrap());
+        let (tx,rx)=mpsc::unbounded_channel();
+        let (out,mut events)=mpsc::unbounded_channel();
+        spawn(rx,out);
+        let session=Session{url,token:"fixture".into(),device_id:"local".into(),device_name:"test".into(),webhook_id:"registered".into()};
+        let press=|entity:&str,pressed|ClientCmd::Call{entity:entity.into(),state:"off".into(),pressed};
+        let stale=std::time::Instant::now();
+        for round in 0..2 {
+            tx.send(ClientCmd::Start(session.clone())).unwrap();
+            let (stream,_)=listener.accept().await.unwrap();
+            let mut socket=tokio_tungstenite::accept_async(stream).await.unwrap();
+            assert!(matches!(events.recv().await,Some(ClientEv::Connection(21))));
+            tx.send(press("switch.before",std::time::Instant::now())).unwrap();
+            socket.send(Message::text(json!({"type":"auth_ok"}).to_string())).await.unwrap();
+            for _ in 0..3{
+                let msg=socket.next().await.unwrap().unwrap();
+                let req:Value=serde_json::from_str(msg.to_text().unwrap()).unwrap();
+                socket.send(Message::text(json!({"type":"result","id":req["id"],"success":true,"result":[]}).to_string())).await.unwrap();
+            }
+            assert!(matches!(events.recv().await,Some(ClientEv::Entities(_))));
+            assert!(matches!(events.recv().await,Some(ClientEv::Connection(22))));
+            tx.send(press("switch.delayed",stale)).unwrap();
+            tx.send(press("switch.fresh",std::time::Instant::now())).unwrap();
+            let msg=socket.next().await.unwrap().unwrap();
+            let call:Value=serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            assert_eq!(call["target"]["entity_id"],"switch.fresh");
+            socket.send(Message::text(json!({"type":"event","id":1,"event":{"title":"Door","message":"Opened","data":{"image":"/api/preview"}}}).to_string())).await.unwrap();
+            assert!(matches!(events.recv().await,Some(ClientEv::Notify{image:Some(path),..}) if path=="/api/preview"));
+            socket.close(None).await.unwrap();
+            assert!(matches!(events.recv().await,Some(ClientEv::Connection(24))));
+            if round==0 {tx.send(press("switch.offline",std::time::Instant::now())).unwrap();}
+        }
+        }).await.unwrap();
     }
 }

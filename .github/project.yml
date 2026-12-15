@@ -1,0 +1,23 @@
+profile: desktop
+name: Yoin
+id: io.github.yrmuq.yoin
+ecosystem: cargo
+architectures: [x86_64]
+formats: [appimage, flatpak]
+versions: [VERSION, Cargo.toml, Cargo.lock]
+inputs: [Cargo.toml, Cargo.lock, packaging/flatpak/io.github.yrmuq.yoin.json]
+commands:
+  check: sh packaging/check.sh
+  appimage: sh packaging/appimage/build.sh && sh packaging/appimage/check.sh
+  flatpak: sh packaging/flatpak/build.sh "$ARCH" "$CHANNEL"
+  test: sh packaging/tests/native-flatpak.sh "$CHANNEL"
+  upgrade: sh packaging/flatpak/check.sh
+desktop:
+  title: yoin-buttons
+  manifest: packaging/flatpak/io.github.yrmuq.yoin.json
+  remote: yoin
+  key: yoin.gpg
+  key_sha256: 2085e2584c383ea4850e28dd7306696de769146c9a98f7b2c9f8ecce1cc673ad
+  url: https://yrmuq.github.io/yoin/flatpak/repo/
+  pages_path: flatpak/repo
+  config: yoin/config.json
