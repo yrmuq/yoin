@@ -22,5 +22,5 @@
 
 ## External Compatibility Constraints
 
-- Preserve the signed stable remote, key, nested Pages repository and root flatpakref. Older installations know this URL and signing identity.
+- The stable remote uses the Pages root and the original signing key. The first release at the root needs a signed repository there before the shared upgrade check can run.
 - Keep host Wayland, Mesa and Fontconfig libraries outside the AppImage to avoid driver and configuration conflicts.

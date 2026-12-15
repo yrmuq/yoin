@@ -23,8 +23,9 @@ jobs:
         github.event.workflow_run.head_repository.full_name == github.repository))
     uses: yrmuq/.github/.github/workflows/recover.yml@main
     with:
-      signing_environment: true
       action: ${{ github.event_name == 'workflow_dispatch' && 'cancel' || 'investigate' }}
       reservation: ${{ inputs.reservation || '' }}
       commit: ${{ inputs.commit || '' }}
       tag: ${{ github.event.workflow_run.display_title || '' }}
+    secrets:
+      FLATPAK_GPG_KEY: ${{ secrets.FLATPAK_GPG_KEY }}

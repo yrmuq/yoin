@@ -95,7 +95,7 @@ Import only `Yoin-x86_64.AppImage` into [Gear Lever](https://flathub.org/apps/it
 
 ### Flatpak
 
-Install the `x86_64` stable branch with `Yoin.flatpakref` from the stable release. It uses the signed repository at [yrmuq.github.io/yoin](https://yrmuq.github.io/yoin/flatpak/repo/). `arm64` packages are not built. A development test bundle does not replace this repository.
+Install the `x86_64` stable branch with `Yoin.flatpakref` from the stable release. It uses the signed repository at [yrmuq.github.io/yoin](https://yrmuq.github.io/yoin/). `arm64` packages are not built. If your installation still points to the old nested repository, use the new stable flatpakref to reconnect after the migration. Test bundles use a separate branch.
 
 Packages are distributed through GitHub Releases. `yoin` is not listed on Flathub. Open `Yoin.flatpakref` in your software manager to install it. Subsequent updates use `flatpak update` or a compatible desktop software manager. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed Flatpak applications. The standalone `.flatpak` bundle is an additional installation option. Prefer `.flatpakref` to configure the signed update remote.
 

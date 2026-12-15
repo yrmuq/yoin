@@ -18,6 +18,5 @@ desktop:
   remote: yoin
   key: yoin.gpg
   key_sha256: 2085e2584c383ea4850e28dd7306696de769146c9a98f7b2c9f8ecce1cc673ad
-  url: https://yrmuq.github.io/yoin/flatpak/repo/
-  pages_path: flatpak/repo
+  url: https://yrmuq.github.io/yoin/
   config: yoin/config.json
