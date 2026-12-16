@@ -45,18 +45,20 @@ Yoin puts Home Assistant controls and local push notifications in the KDE Plasma
 | Left click (tray) | Open or close the button window. |
 | House (top left) | Open Home Assistant in the browser. Without a configured address, open Settings. |
 | Right click (tray) | Settings and Quit. |
-| Token field | Show or hide the saved long-lived access token. |
+| Eye beside the token | Show or hide the saved long-lived access token. |
 | Button | Run the bound entity. The window stays open. An empty button opens Settings. |
 | General | Choose the language, theme, list or square tiles, scale, 3–6 columns, position, animation and history limit. |
+| Start with KDE in General | Launch at login. Enabled by default. |
+| Enable notifications in General → Notifications | Switch off to stop desktop notifications, hide the triangle and erase local history including saved and cached pictures. |
 | Pin | Keep the panel open when another window takes focus. |
 | Arrow | Expand or collapse recent notifications. Set their count to zero to disable history. |
 | Notification picture | Open the saved image. |
-| Pencil (Devices) | Choose the Home Assistant entity, tray label, and Breeze icon. |
+| Pencil (Devices) | Choose the Home Assistant entity, tray label, and Breeze icon. Save applies changes. Click the top-right `×` or outside the editor to discard changes. |
 | Left-button drag (Devices) | Reorder the cards and their corresponding tray buttons. |
 | Button icon size (Dev) | Scale the entity icons in the tray. The default is 140%. |
 | Tile content vertical offset (Dev) | Move the tile icon and label together. Negative values move them up, positive values move them down. The default is −6 px. |
 
-The Dev option “Automatically check for updates when opening About” is enabled by default. Disable it to use “Check for updates” in About instead. “Start with KDE” in General takes effect immediately.
+The Dev option “Automatically check for updates when opening About” is enabled by default. Disable it to use “Check for updates” in About instead.
 
 Controls are disabled until Home Assistant confirms all subscriptions. Clicks during an outage are discarded. On Plasma Wayland with layer-shell, the panel opens next to the tray without a taskbar entry. X11 and other Wayland compositors may show an entry. You can remove old Yoin window rules in KDE System Settings.
 
@@ -111,6 +113,7 @@ Packages are distributed through GitHub Releases. `yoin` is not listed on Flathu
 | Breeze icons | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later` | Bundled SVG icons for buttons and controls. |
 | Shinpi | [yrmuq/shinpi](https://github.com/yrmuq/shinpi) | `GPL-3.0-or-later` | Tray layout, themes and window lifecycle. |
 | `iced` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Interface and window management. |
+| `iced_tiny_skia` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Text clipping in scrollable menus. |
 | `iced_winit` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Synchronous window resizing on Wayland. |
 | `iced_exwlshell` | [waycrate/exwlshelleventloop](https://github.com/waycrate/exwlshelleventloop) | `MIT` | Wayland tray panel. |
 | `tiny-skia` | [RazrFalcon/tiny-skia](https://github.com/RazrFalcon/tiny-skia) | `BSD-3-Clause` | Software rendering. |

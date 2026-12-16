@@ -1,5 +1,7 @@
 # map
 
+- `third_party/iced_tiny_skia/` clips cached text at dropdown edges.
+
 - `src/main.rs`, `src/app.rs` and `src/ui.rs` start the iced daemon, handle messages and render the panel, settings and button editor.
 - `src/layer.rs` runs the Wayland tray layer via iced_exwlshell. `src/shell.rs`, `src/viewport.rs` and `src/motion.rs` compute output placement, input geometry and transitions. `third_party/` contains the iced_winit and softbuffer patches.
 - `src/tray.rs` receives ksni activation coordinates and tokens. `src/icons.rs` resolves the host theme and bundled Breeze graphics from `ui/icons/`.

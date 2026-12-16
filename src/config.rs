@@ -14,7 +14,6 @@ pub const DEFAULT_SETTINGS_HEIGHT: u32 = 650;
 pub const DEFAULT_LOGO_SIZE: u32 = 100;
 pub const DEFAULT_BUTTON_ICON_SCALE: u32 = 140;
 pub const DEFAULT_TILE_CONTENT_OFFSET: i32 = -6;
-const AUTOSTART_NAME: &str = "io.github.yrmuq.yoin.desktop";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -28,6 +27,7 @@ pub struct Config {
     pub labels: Vec<String>,
     pub icons: Vec<String>,
     pub lock_window_size: bool,
+    pub notifications: bool,
     pub autostart: bool,
     pub auto_check_updates: bool,
     pub language: String,
@@ -67,7 +67,8 @@ impl Default for Config {
             labels: vec![String::new()],
             icons: vec![String::new()],
             lock_window_size: true,
-            autostart: false,
+            notifications: true,
+            autostart: true,
             auto_check_updates: true,
             language: "system".into(),
             theme: "system".into(),
@@ -292,6 +293,10 @@ impl Config {
         self.set_history_count(3);
         self.notices_hidden = false;
     }
+    pub fn history_enabled(&self) -> bool {
+        self.notifications && self.notice_limit > 0
+    }
+
     pub fn set_history_count(&mut self, count: u32) {
         self.notice_limit = count.min(11);
         let dropped = crate::notices::trim(&mut self.history, self.notice_limit as usize);
@@ -332,67 +337,76 @@ fn write_config(cfg: &Config, path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn launch_args() -> Vec<String> {
-    if std::env::var_os("FLATPAK_ID").is_some() {
-        return vec![
-            "flatpak".into(),
-            "run".into(),
-            "io.github.yrmuq.yoin".into(),
-        ];
-    }
-    if let Ok(appimage) = std::env::var("APPIMAGE") {
-        if !appimage.is_empty() {
-            return vec![appimage];
-        }
-    }
-    std::env::current_exe()
-        .ok()
-        .map(|p| vec![p.display().to_string()])
-        .unwrap_or_else(|| vec!["yoin".into()])
-}
-
-fn format_exec(args: &[String]) -> String {
-    args.iter()
-        .map(|arg| {
-            if arg.contains([' ', '\t', '"']) {
-                format!("\"{}\"", arg.replace('"', "\\\""))
-            } else {
-                arg.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 pub fn autostart_path() -> PathBuf {
-    home()
-        .join(".config")
-        .join("autostart")
-        .join(AUTOSTART_NAME)
+    desktop_config_dir().join("autostart/io.github.yrmuq.yoin.desktop")
 }
 
-pub fn apply_autostart(enabled: bool, path: &Path) -> std::io::Result<()> {
-    if !enabled {
-        if path.is_file() {
-            fs::remove_file(path)?;
+fn launch_command() -> std::io::Result<String> {
+    if in_flatpak() || std::env::var_os("FLATPAK_ID").is_some() {
+        return Ok("flatpak run io.github.yrmuq.yoin".into());
+    }
+    let exe = match std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
+        Some(path) => PathBuf::from(path),
+        None => std::env::current_exe()?,
+    };
+    let path = exe
+        .to_str()
+        .filter(|s| !s.contains(['\n', '\r']))
+        .ok_or_else(|| std::io::Error::other("Invalid executable path"))?;
+    let mut quoted = String::new();
+    for ch in path.chars() {
+        match ch {
+            '\\' => quoted.push_str(r"\\\\"),
+            '"' | '$' | '`' => {
+                quoted.push_str(r"\\");
+                quoted.push(ch);
+            }
+            '%' => quoted.push_str("%%"),
+            _ => quoted.push(ch),
         }
+    }
+    Ok(format!("\"{quoted}\""))
+}
+
+pub fn apply_autostart(enabled: bool, path: &std::path::Path) -> std::io::Result<()> {
+    if !enabled {
+        return match fs::remove_file(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
+    }
+    let command = launch_command()?;
+    let entry = format!("[Desktop Entry]\nType=Application\nName=yoin\nExec={command}\nIcon=io.github.yrmuq.yoin\nTerminal=false\nStartupNotify=false\nX-KDE-StartupNotify=false\nX-KDE-autostart-after=panel\n");
+    if fs::read_to_string(path).is_ok_and(|s| s == entry) {
         return Ok(());
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let text = format!(
-        "[Desktop Entry]\nType=Application\nName=yoin\nComment=Home Assistant buttons in the KDE tray\nExec={}\nIcon=yoin\nTerminal=false\nCategories=Utility;\nStartupNotify=false\nX-KDE-StartupNotify=false\nX-KDE-autostart-after=panel\nX-GNOME-Autostart-enabled=true\n",
-        format_exec(&launch_args())
-    );
-    fs::write(path, text)?;
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o644));
-    Ok(())
+    fs::write(path, entry)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_defaults_on_and_respects_saved_choices() {
+        let mut cfg: Config = serde_json::from_str("{}").unwrap();
+        assert!(cfg.autostart && cfg.history_enabled());
+        cfg.autostart = false;
+        cfg.notifications = false;
+        let restored: Config = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert!(!restored.autostart && !restored.history_enabled());
+        let dir = std::env::temp_dir().join(format!("yoin-startup-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("yoin.desktop");
+        apply_autostart(true, &path).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("\nExec="));
+        apply_autostart(false, &path).unwrap();
+        assert!(!path.exists());
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn old_configs_gain_language_and_one_button() {
@@ -404,7 +418,7 @@ mod tests {
         assert_eq!(cfg.url, "http://ha");
         assert_eq!(cfg.buttons, vec![String::new()]);
         assert_eq!(cfg.theme, "system");
-        assert!(!cfg.autostart);
+        assert!(cfg.autostart && cfg.notifications);
         assert_eq!(cfg.layout, "list");
         assert_eq!(cfg.button_size, 40);
         assert_eq!(cfg.button_icon_scale, 140);

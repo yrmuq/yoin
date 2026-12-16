@@ -217,7 +217,7 @@ impl App {
     fn key(&mut self, id: Id, key: Key, shift: bool) -> Task<Message> {
         if self.ui.panel == Some(id) {
             let mut controls = vec![Home];
-            if self.ui.config.notice_limit > 0 {
+            if self.ui.config.history_enabled() {
                 controls.push(ToggleHistory);
             }
             controls.extend([Settings, Pin]);
@@ -477,6 +477,22 @@ impl App {
                 return Task::none();
             }
             Connect(close) => return self.connect(close),
+            Notifications(enabled) => {
+                self.ui.keyboard_index = None;
+                self.ui.config.notifications = enabled;
+                if !enabled {
+                    self.ui.config.history.clear();
+                    // Join cancelled downloads before deleting their files.
+                    iced::futures::executor::block_on(self.notification_tasks.shutdown());
+                    if let Err(e) = notices::clear() {
+                        self.error = self.ui.catalog.failure(
+                            "YOIN-HISTORY",
+                            "Could not clear notification history: {}",
+                            e,
+                        );
+                    }
+                }
+            }
             Autostart(enabled) => {
                 if let Err(e) = config::apply_autostart(enabled, &config::autostart_path()) {
                     self.error = self.ui.catalog.status(20, &[&e.to_string()]);
@@ -816,6 +832,7 @@ impl App {
                 self.ui.config.lock_window_size = v;
                 resize = true;
             }
+            ToggleHistory if !self.ui.config.history_enabled() => return Task::none(),
             ToggleHistory => {
                 self.ui.config.notices_hidden = !self.ui.config.notices_hidden;
                 return self.save_and_relayout();

@@ -65,6 +65,7 @@ enum Message {
     DeviceName(String),
     Reveal,
     Autostart(bool),
+    Notifications(bool),
     Call(usize),
     Home,
     Shot(String),
@@ -200,6 +201,7 @@ struct App {
     reveal: bool,
     tray: ksni::Handle<tray::Tray>,
 
+    notification_tasks: tokio::task::JoinSet<()>,
     runtime: tokio::runtime::Handle,
     sender: UnboundedSender<Message>,
     update: updates::Status,
@@ -263,9 +265,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let backend = shell::backend();
     let (sender, commands) = unbounded_channel();
-    cfg.history = notices::load();
-    if cfg.history.len() > cfg.notice_limit as usize {
-        cfg.set_history_count(cfg.notice_limit);
+    if cfg.notifications {
+        cfg.history = notices::load();
+        if cfg.history.len() > cfg.notice_limit as usize {
+            cfg.set_history_count(cfg.notice_limit);
+        }
+    } else if let Err(e) = notices::clear() {
+        eprintln!(
+            "{}",
+            catalog.failure(
+                "YOIN-HISTORY",
+                "Could not clear notification history: {}",
+                e
+            )
+        );
     }
     if cfg.autostart {
         if let Err(e) = config::apply_autostart(true, &config::autostart_path()) {
@@ -360,6 +373,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             },
             tray: tray.clone(),
 
+            notification_tasks: Default::default(),
             runtime: handle.clone(),
             sender: sender.clone(),
             update: Default::default(),

@@ -37,6 +37,27 @@ pub fn shots_dir() -> PathBuf {
     config::state_dir().join("shots")
 }
 
+pub fn clear() -> std::io::Result<()> {
+    clear_files(&path(), &shots_dir(), &crate::notify::shot_dir())
+}
+
+fn clear_files(history: &Path, shots: &Path, cache: &Path) -> std::io::Result<()> {
+    let mut error = None;
+    for result in [
+        fs::remove_file(history),
+        fs::remove_file(history.with_extension("json.tmp")),
+        fs::remove_dir_all(shots),
+        fs::remove_dir_all(cache),
+    ] {
+        if let Err(e) = result {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                error = Some(e);
+            }
+        }
+    }
+    error.map_or(Ok(()), Err)
+}
+
 pub fn load() -> Vec<Note> {
     let Ok(raw) = fs::read_to_string(path()) else {
         return Vec::new();
@@ -271,6 +292,28 @@ impl Note {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disabling_clears_text_and_both_picture_copies() {
+        let base = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let history = base.join("notices.json");
+        let shots = base.join("state/shots");
+        let cache = base.join("cache/shots");
+        for dir in [&shots, &cache] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("shot-test.jpg"), b"image").unwrap();
+        }
+        let tmp = history.with_extension("json.tmp");
+        fs::write(&history, b"saved").unwrap();
+        fs::write(&tmp, b"pending").unwrap();
+        fs::write(base.join("config.json"), b"settings").unwrap();
+        for _ in 0..2 {
+            clear_files(&history, &shots, &cache).unwrap();
+            assert!(!history.exists() && !tmp.exists() && !shots.exists() && !cache.exists());
+            assert!(base.join("config.json").exists());
+        }
+        fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn pictures_follow_ids_even_when_notices_arrive_in_the_same_second() {

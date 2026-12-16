@@ -2,6 +2,7 @@
 
 | Code | Meaning / Cause |
 | --- | --- |
+| `YOIN-HISTORY` | Could not remove saved notifications or cached attachments. |
 | `YOIN-E001` | The graphics backend could not initialize. |
 | `YOIN-E002` | The async runtime could not start. |
 | `YOIN-E003` | The StatusNotifier tray item could not be exported on D-Bus. |

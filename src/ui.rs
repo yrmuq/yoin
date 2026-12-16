@@ -18,20 +18,59 @@ enum ButtonKind {
     Tab,
 }
 
+fn surface(theme: &Theme, amount: f32) -> Color {
+    let palette = theme.palette();
+    let mix = |a: f32, b: f32| (a + (b - a) * amount).clamp(0., 1.);
+    let (a, b) = (palette.background, palette.text);
+    Color::from_rgb(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b))
+}
+
 fn input_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
     let mut style = text_input::default(theme, status);
-    if matches!(status, text_input::Status::Focused { .. }) {
-        style.border.color = theme.extended_palette().background.base.text;
-        style.border.width = 2.;
+    let focused = matches!(status, text_input::Status::Focused { .. });
+    style.background = if matches!(status, text_input::Status::Disabled) {
+        surface(theme, 0.08)
+    } else if theme.extended_palette().is_dark {
+        surface(theme, -0.035)
+    } else {
+        Color::WHITE
     }
+    .into();
+    style.border.color = surface(theme, if focused { 0.8 } else { 0.23 });
+    style.border.width = if focused { 2. } else { 1. };
     style
 }
 
 fn menu_style(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
     let mut style = pick_list::default(theme, status);
-    if !matches!(status, pick_list::Status::Active) {
-        style.border.color = theme.extended_palette().background.strongest.color;
+    style.background = surface(theme, 0.065).into();
+    style.border.color = surface(
+        theme,
+        if matches!(status, pick_list::Status::Active) {
+            0.22
+        } else {
+            0.5
+        },
+    );
+    style
+}
+
+fn dropdown_style(theme: &Theme) -> iced::widget::overlay::menu::Style {
+    let mut style = iced::widget::overlay::menu::default(theme);
+    style.background = if theme.extended_palette().is_dark {
+        surface(theme, 0.13)
+    } else {
+        Color::WHITE
     }
+    .into();
+    style.border.color = surface(theme, 0.45);
+    style.selected_background = surface(theme, 0.24).into();
+    style.selected_text_color = theme.palette().text;
+    style.shadow = iced::Shadow {
+        color: Color::BLACK.scale_alpha(0.18),
+        offset: iced::Vector::new(0., 2.),
+        blur_radius: 6.,
+    };
     style
 }
 
@@ -152,7 +191,7 @@ impl Panel {
 
     pub fn theme(&self, id: Id) -> Theme {
         let p = &self.palette;
-        Theme::custom(
+        Theme::custom_with_fn(
             if self.panel == Some(id) {
                 "Breeze tray"
             } else {
@@ -163,6 +202,13 @@ impl Panel {
                 text: color(p.text),
                 primary: color(p.accent),
                 ..Theme::Light.palette()
+            },
+            |palette| {
+                let mut colors = iced::theme::palette::Extended::generate(palette);
+                colors.background.weak.color = color(p.button);
+                colors.background.strong.color = color(p.frame);
+                colors.background.strongest.color = color(p.inactive);
+                colors
             },
         )
     }
@@ -192,7 +238,14 @@ impl Panel {
                 )*
             };
         }
-        load!("configure", "window-pin", "akonadi-phone-home", "edit");
+        load!(
+            "configure",
+            "window-pin",
+            "akonadi-phone-home",
+            "edit",
+            "view-visible",
+            "view-hidden"
+        );
     }
     fn icon(&self, name: &str, size: u32, ink: Rgb) -> El<'static> {
         let Some(icon) = self.graphics.get(name) else {
@@ -258,7 +311,7 @@ impl Panel {
         let fixed = backend == Backend::Wayland;
         let cfg = &self.config;
         let p = &self.palette;
-        let i = usize::from(cfg.notice_limit > 0);
+        let i = usize::from(cfg.history_enabled());
         let home = self.tool(
             "Open Home Assistant",
             self.icon("akonadi-phone-home", 20, p.text),
@@ -518,6 +571,23 @@ impl App {
             space().into()
         }
     }
+    fn edit_header(&self) -> El<'_> {
+        row![
+            container(self.ui.heading("Edit")).width(Fill),
+            self.ui.tool(
+                "Close",
+                text("×")
+                    .size(23)
+                    .color(Color::from_rgb8(218, 68, 83))
+                    .into(),
+                M::CloseDialog,
+                usize::MAX,
+                false
+            )
+        ]
+        .align_y(Center)
+        .into()
+    }
     fn settings_view(&self) -> El<'_> {
         let mut tabs = row![].spacing(3);
         for (i, s) in ["Connection", "General", "Devices", "About", "Dev"]
@@ -558,16 +628,14 @@ impl App {
                 .max_height(456)
                 .width(Fill)
                 .style(|_| frame(self.ui.palette.window, self.ui.palette.frame));
-            stack![
-                base,
-                opaque(
-                    container(overlay)
-                        .padding(12)
-                        .center(Fill)
-                        .style(|_| container::background(Color::BLACK.scale_alpha(0.35)))
-                )
-            ]
-            .into()
+            let backdrop = mouse_area(
+                container(opaque(overlay))
+                    .padding(12)
+                    .center(Fill)
+                    .style(|_| container::background(Color::BLACK.scale_alpha(0.35))),
+            );
+            let backdrop = backdrop.on_press(M::CloseDialog);
+            stack![base, opaque(backdrop)].into()
         } else {
             base.into()
         }
@@ -603,6 +671,7 @@ impl App {
             message(items.iter().position(|v| *v == s).unwrap_or(0))
         })
         .style(menu_style)
+        .menu_style(dropdown_style)
         .width(Fill)
         .padding(6)
         .into()
@@ -611,6 +680,7 @@ impl App {
         let value = value.into() as i32;
         let enabled = match n {
             Number::TileColumns => self.ui.config.tiles(),
+            Number::History => self.ui.config.notifications,
             _ => true,
         };
         let step = if n == Number::PanelScale { 5 } else { 1 };
@@ -684,13 +754,21 @@ impl App {
             ),
             self.number("Panel size, %", Number::PanelScale, c.panel_scale),
             self.number("Tiles per row", Number::TileColumns, c.tile_columns),
-            self.number("Recent notifications", Number::History, c.notice_limit),
             self.field(
                 "Start with KDE",
                 checkbox(c.autostart)
                     .style(check_style)
                     .on_toggle(M::Autostart)
             ),
+            iced::widget::rule::horizontal(1),
+            self.ui.heading("Notifications"),
+            self.field(
+                "Enable notifications",
+                checkbox(c.notifications)
+                    .style(check_style)
+                    .on_toggle(M::Notifications)
+            ),
+            self.number("Recent notifications", Number::History, c.notice_limit),
         ]
         .spacing(8)
         .padding([2, 10]);
@@ -710,10 +788,25 @@ impl App {
             .on_input(M::Token)
             .on_submit(M::Connect(false))
             .padding(7),
-            button(text(c.tr(if self.reveal { 109 } else { 108 })))
-                .padding(7)
-                .on_press(M::Reveal)
-                .style(|_, s| button_style(&self.ui.palette, s, false, ButtonKind::Control))
+            self.ui.tool(
+                if self.reveal {
+                    "Hide token"
+                } else {
+                    "Show token"
+                },
+                self.ui.icon(
+                    if self.reveal {
+                        "view-hidden"
+                    } else {
+                        "view-visible"
+                    },
+                    20,
+                    self.ui.palette.text
+                ),
+                M::Reveal,
+                usize::MAX,
+                false
+            )
         ]
         .spacing(5);
         let status = c.status(self.ui.connection, &[]);
@@ -768,22 +861,22 @@ impl App {
                 ]
                 .width(Fill)
             ]
-            .spacing(8)
+            .spacing(14)
             .align_y(Center);
             let area = mouse_area(container(body).width(Fill).center_y(56).clip(true))
                 .on_press(M::Press(i))
                 .interaction(iced::mouse::Interaction::Grab);
             let mut actions = row![
-                area,
                 self.ui.tool(
-                    "Edit button",
+                    "Edit",
                     self.ui.icon("edit", 18, p.text),
                     M::Edit(i),
                     usize::MAX,
                     false
-                )
+                ),
+                area
             ]
-            .spacing(4)
+            .spacing(10)
             .align_y(Center);
             if cfg.buttons.len() > 1 {
                 actions = actions.push(
@@ -800,13 +893,20 @@ impl App {
                 );
             }
             let target = self.drag.is_some_and(|(_, to)| i == to);
-            let item = container(actions).padding([1, 8]).style(move |_| {
-                if target {
-                    frame(p.button_hover, p.inactive)
-                } else {
-                    frame(p.button, p.frame)
-                }
-            });
+            let item = container(actions)
+                .padding(iced::Padding {
+                    left: 16.,
+                    right: 8.,
+                    top: 1.,
+                    bottom: 1.,
+                })
+                .style(move |_| {
+                    if target {
+                        frame(p.button_hover, p.inactive)
+                    } else {
+                        frame(p.button, p.frame)
+                    }
+                });
             rows = rows.push(mouse_area(item).on_enter(M::Hover(i)));
         }
         column![
@@ -856,7 +956,7 @@ impl App {
             self.ui.palette.text,
         );
         let form = column![
-            self.ui.heading("Edit button"),
+            self.edit_header(),
             text(self.ui.catalog.tr(70)),
             entity,
             self.field(
@@ -868,11 +968,7 @@ impl App {
                     .on_submit(M::SaveEdit)
             ),
             self.field("Icon", row![preview, icons].spacing(8)),
-            row![
-                self.ui.action("Cancel", Some(M::CloseDialog)),
-                self.ui.action("Save", Some(M::SaveEdit))
-            ]
-            .spacing(8)
+            self.ui.action("Save", Some(M::SaveEdit))
         ]
         .spacing(10);
         scroll(form).into()
@@ -1075,6 +1171,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn menus_and_inputs_use_distinct_opaque_surfaces() {
+        for theme in [Theme::Light, Theme::Dark] {
+            let menu = dropdown_style(&theme);
+            let button = menu_style(&theme, pick_list::Status::Active);
+            assert_ne!(menu.background, button.background);
+            for background in [
+                button.background,
+                menu.background,
+                menu.selected_background,
+                input_style(&theme, text_input::Status::Active).background,
+                input_style(&theme, text_input::Status::Disabled).background,
+            ] {
+                assert!(matches!(background, iced::Background::Color(c) if c.a == 1.));
+            }
+        }
+    }
+
     #[test]
     fn only_selected_settings_tabs_get_accent_borders() {
         for theme in ["light", "dark"] {

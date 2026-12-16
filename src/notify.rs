@@ -115,7 +115,7 @@ fn sniff(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
-fn shot_dir() -> PathBuf {
+pub fn shot_dir() -> PathBuf {
     let cache = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::config::home().join(".cache"));

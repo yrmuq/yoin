@@ -112,6 +112,9 @@ impl App {
                 message,
                 image,
             } => {
+                if !cfg.notifications {
+                    return false;
+                }
                 let note = notices::Note::new(title.clone(), message.clone(), now() as i64);
                 let id = note.id.clone();
                 let limit = cfg.notice_limit as usize;
@@ -124,30 +127,34 @@ impl App {
                 let token = cfg.token.clone();
                 let back = self.sender.clone();
                 let generation = self.generation;
-                self.runtime.spawn(async move {
-                    let photo = match image {
-                        Some(raw) => notify::fetch_image(&base, &token, &raw).await,
-                        None => None,
-                    };
-                    let stored = photo
-                        .as_deref()
-                        .filter(|_| limit > 0)
-                        .and_then(|p| notices::keep_shot(std::path::Path::new(p)));
-                    if let Some(path) = stored.clone() {
-                        let _ = back.send(Message::Event(Event::Client(
-                            generation,
-                            ClientEv::Shot { id, path },
-                        )));
-                    }
-                    let icon = icons::asset_path("icon.png");
-                    notify::announce(
-                        &title,
-                        &message,
-                        &icon.to_string_lossy(),
-                        stored.as_deref().or(photo.as_deref()),
-                    )
-                    .await;
-                });
+                while self.notification_tasks.try_join_next().is_some() {}
+                self.notification_tasks.spawn_on(
+                    async move {
+                        let photo = match image {
+                            Some(raw) => notify::fetch_image(&base, &token, &raw).await,
+                            None => None,
+                        };
+                        let stored = photo
+                            .as_deref()
+                            .filter(|_| limit > 0)
+                            .and_then(|p| notices::keep_shot(std::path::Path::new(p)));
+                        if let Some(path) = stored.clone() {
+                            let _ = back.send(Message::Event(Event::Client(
+                                generation,
+                                ClientEv::Shot { id, path },
+                            )));
+                        }
+                        let icon = icons::asset_path("icon.png");
+                        notify::announce(
+                            &title,
+                            &message,
+                            &icon.to_string_lossy(),
+                            stored.as_deref().or(photo.as_deref()),
+                        )
+                        .await;
+                    },
+                    &self.runtime,
+                );
             }
             ClientEv::Shot { id, path } => {
                 if notices::attach(&mut cfg.history, &id, path.clone()) {
