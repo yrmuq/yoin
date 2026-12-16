@@ -59,7 +59,13 @@ flatpak run --command=sh "$app" -c '
     grep -H "^Theme=" "${HOST_XDG_CONFIG_HOME:-$HOME/.config}/kdeglobals" /run/host/share/icons/Papirus/index.theme || true
     test -r /run/host/share/icons/Papirus/index.theme
 '
-flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client "$app" --background > "$probe/app.log" 2>&1 &
+flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --command=sh "$app" -ec '
+    XDG_CONFIG_HOME=$(mktemp -d)
+    export XDG_CONFIG_HOME
+    mkdir "$XDG_CONFIG_HOME/yoin"
+    echo "{\"tray_animations\":false}" > "$XDG_CONFIG_HOME/yoin/config.json"
+    exec yoin --background
+' > "$probe/app.log" 2>&1 &
 app_pid=$!
 
 find_item() {
@@ -87,7 +93,7 @@ rendered() {
 }
 activate
 wait_for 'layer-shell popup' grep -Eq 'zwlr_layer_shell_v1.*get_layer_surface.*yoin-buttons' "$probe/app.log"
-wait_for 'default panel' rendered app.log
+wait_for 'non-animated panel' rendered app.log
 grep -Eq 'zwlr_layer_surface_v1.*\.set_margin\([0-9]+, [0-9]+, 0, ' "$probe/app.log"
 sleep 0.5
 activate
@@ -108,17 +114,16 @@ if grep -Eq 'xdg_surface.*\.get_toplevel\(' "$probe/app.log"; then
 fi
 grep -Eq 'wl_region.*\.add\(0, 233, 300, 140\)' "$probe/app.log"
 if grep -Eq 'wl_region.*\.add\(0, 372, 300, 1\)' "$probe/app.log"; then
-    echo "Default tray panel unexpectedly used a slide transition" >&2
+    echo "Tray panel used a slide transition with animations disabled" >&2
     exit 1
 fi
 
-# Exercise the opt-in path in a separate sandbox config without modifying the installed settings.
+# Verify the default animation with notification history in a fresh sandbox.
 flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --command=sh "$app" -ec '
     XDG_CONFIG_HOME=$(mktemp -d)
     export XDG_CONFIG_HOME
     mkdir "$XDG_CONFIG_HOME/yoin"
     export XDG_STATE_HOME="$XDG_CONFIG_HOME"
-    echo "{\"tray_animations\":true}" > "$XDG_CONFIG_HOME/yoin/config.json"
     echo "[{\"message\":\"Test\",\"at\":1,\"title\":\"Home Assistant\",\"image\":\"\"}]" > "$XDG_CONFIG_HOME/yoin/notices.json"
     exec yoin --window
 ' > "$probe/animated.log" 2>&1 &
