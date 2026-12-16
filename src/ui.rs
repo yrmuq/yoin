@@ -779,6 +779,7 @@ impl App {
     }
 
     fn connection(&self) -> El<'_> {
+        const FIELD_PADDING: u16 = 7;
         let c = &self.ui.catalog;
         let submit = self.needs_connection_save().then_some(M::SaveAndConnect);
         let masked = !self.reveal && !self.token.is_empty() && self.token == self.ui.config.token;
@@ -791,7 +792,7 @@ impl App {
             .secure(!self.reveal)
             .on_input(M::Token)
             .on_submit_maybe(submit.clone())
-            .padding(7),
+            .padding(FIELD_PADDING),
             self.ui.icon_action(
                 self.ui.icon(
                     if self.reveal {
@@ -807,10 +808,10 @@ impl App {
         ]
         .spacing(5);
         let p = &self.ui.palette;
-        let status = if self.checking_connection {
-            self.ui.tr("Checking connection…")
-        } else {
-            c.status(self.ui.connection, &[])
+        let (status, detail) = match self.ui.connection {
+            _ if self.checking_connection => (self.ui.tr("Checking connection…"), None),
+            code @ (21 | 22 | 26) => (c.tr(code), None),
+            code => (c.tr(26), Some(c.status(code, &[]))),
         };
         let ink = if self.ui.connection == 22 && !self.checking_connection {
             if p.window.is_dark() {
@@ -822,24 +823,23 @@ impl App {
             color(p.text)
         };
         let check = self.can_check_connection();
+        let field_height = text::LineHeight::default().to_absolute(self.ui.font_size).0
+            + 2. * f32::from(FIELD_PADDING);
         let banner = container(
             row![
                 space().width(32),
-                text(status)
-                    .width(Fill)
-                    .center()
-                    .font(self.ui.bold())
-                    .size(self.ui.font_size.0 + 3.)
-                    .color(ink),
+                text(status).font(self.ui.bold()).color(ink),
                 self.ui.icon_action(
                     self.ui
-                        .icon("view-refresh", 22, if check { p.text } else { p.inactive }),
+                        .icon("view-refresh", 18, if check { p.text } else { p.inactive }),
                     check.then_some(M::CheckConnection),
                 )
             ]
+            .spacing(10)
             .align_y(Center),
         )
-        .padding(6)
+        .padding([0, 4])
+        .center_y(field_height)
         .style(move |_| frame(p.button, p.frame));
         let mut form = column![
             self.ui.heading("Home Assistant"),
@@ -847,7 +847,7 @@ impl App {
                 "Address",
                 text_input("https://homeassistant.local:8123", &self.address)
                     .style(input_style)
-                    .padding(7)
+                    .padding(FIELD_PADDING)
                     .on_input(M::Address)
                     .on_submit_maybe(submit.clone())
             ),
@@ -856,14 +856,17 @@ impl App {
                 "Device name",
                 text_input("", &self.device_name)
                     .style(input_style)
-                    .padding(7)
+                    .padding(FIELD_PADDING)
                     .on_input(M::DeviceName)
                     .on_submit_maybe(submit.clone())
             ),
-            banner
+            container(banner).center_x(Fill)
         ]
         .spacing(12)
         .padding([2, 10]);
+        if let Some(detail) = detail {
+            form = form.push(text(detail).width(Fill).center());
+        }
         if submit.is_some() {
             form = form.push(self.ui.action("Save & Connect", submit));
         }
