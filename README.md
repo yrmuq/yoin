@@ -41,7 +41,8 @@ Yoin puts Home Assistant controls and local push notifications in the KDE Plasma
 
 | Input | Action |
 | :--- | :--- |
-| Connection | Enter your server URL, a long-lived access token and a device name. Connect keeps Settings open. Save closes it. |
+| Connection | Enter your server URL, a long-lived access token and a device name. Save & Connect appears for incomplete or changed settings and keeps the window open. |
+| Circular arrow in Connection | Check the saved connection without applying edits. Opening Settings also checks the connection. |
 | Left click (tray) | Open or close the button window. |
 | House (top left) | Open Home Assistant in the browser. Without a configured address, open Settings. |
 | Right click (tray) | Settings and Quit. |
@@ -58,7 +59,7 @@ Yoin puts Home Assistant controls and local push notifications in the KDE Plasma
 | Button icon size (Dev) | Scale the entity icons in the tray. The default is 140%. |
 | Tile content vertical offset (Dev) | Move the tile icon and label together. Negative values move them up, positive values move them down. The default is −6 px. |
 
-The Dev option “Automatically check for updates when opening About” is enabled by default. Disable it to use “Check for updates” in About instead.
+Tray panel animations are enabled by default. Update checks are manual unless you enable “Automatically check for updates” in Dev.
 
 Controls are disabled until Home Assistant confirms all subscriptions. Clicks during an outage are discarded. On Plasma Wayland with layer-shell, the panel opens next to the tray without a taskbar entry. X11 and other Wayland compositors may show an entry. You can remove old Yoin window rules in KDE System Settings.
 

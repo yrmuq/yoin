@@ -5,6 +5,7 @@ impl App {
     pub fn start_client(&mut self) {
         let c = &self.ui.config;
         self.generation += 1;
+        self.checking_connection = false;
         let generation = self.generation;
         let (tx, rx) = unbounded_channel();
         let (output, mut events) = unbounded_channel();
@@ -34,7 +35,44 @@ impl App {
         self.update_tray();
     }
 
-    pub fn connect(&mut self, close: bool) -> Task<Message> {
+    pub fn can_check_connection(&self) -> bool {
+        let cfg = &self.ui.config;
+        !cfg.url.is_empty()
+            && !cfg.token.is_empty()
+            && self.ui.connection != 21
+            && !self.checking_connection
+    }
+
+    pub fn check_connection(&mut self) {
+        if !self.can_check_connection() {
+            return;
+        }
+        if self.ui.connection == 22
+            && self
+                .client
+                .as_ref()
+                .is_some_and(|tx| tx.send(ClientCmd::Check).is_ok())
+        {
+            self.checking_connection = true;
+        } else {
+            self.start_client();
+        }
+    }
+
+    pub fn needs_connection_save(&self) -> bool {
+        let cfg = &self.ui.config;
+        self.address.trim().is_empty()
+            || self.token.trim().is_empty()
+            || self.device_name.trim().is_empty()
+            || self.address != cfg.url
+            || self.token != cfg.token
+            || self.device_name != cfg.device_name
+    }
+
+    pub fn save_and_connect(&mut self) -> Task<Message> {
+        if !self.needs_connection_save() {
+            return Task::none();
+        }
         let mut next = self.ui.config.clone();
         next.url = self.address.trim().to_owned();
         next.token = self.token.trim().to_owned();
@@ -64,13 +102,13 @@ impl App {
             self.error = self.ui.catalog.status(125, &[&e.to_string()]);
             return Task::none();
         }
+        self.address.clone_from(&next.url);
+        self.token.clone_from(&next.token);
+        self.device_name.clone_from(&next.device_name);
         self.ui.config = next;
         self.error.clear();
         self.reveal = false;
         self.start_client();
-        if let Some(id) = self.settings.filter(|_| close) {
-            return window::close(id);
-        }
         Task::none()
     }
 
@@ -85,7 +123,9 @@ impl App {
     pub fn client_event(&mut self, ev: ClientEv) -> bool {
         let cfg = &mut self.ui.config;
         match ev {
+            ClientEv::Checked => self.checking_connection = false,
             ClientEv::Connection(code) => {
+                self.checking_connection = false;
                 self.ui.connection = code;
                 if code == 21 || code == 22 {
                     self.error.clear();

@@ -94,6 +94,7 @@ impl App {
     }
 
     fn open_settings(&mut self) -> Task<Message> {
+        self.check_connection();
         let dismiss = if self.ui.pinned {
             Task::none()
         } else {
@@ -476,7 +477,11 @@ impl App {
                 self.reveal = !self.reveal;
                 return Task::none();
             }
-            Connect(close) => return self.connect(close),
+            SaveAndConnect => return self.save_and_connect(),
+            CheckConnection => {
+                self.check_connection();
+                return Task::none();
+            }
             Notifications(enabled) => {
                 self.ui.keyboard_index = None;
                 self.ui.config.notifications = enabled;
@@ -636,7 +641,9 @@ impl App {
                 self.tab = tab;
                 self.drag = None;
                 self.input = None;
-                if tab == 3 {
+                if tab == 0 {
+                    self.check_connection();
+                } else if tab == 3 {
                     self.check_updates(true);
                 }
                 return Task::none();

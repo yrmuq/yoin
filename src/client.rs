@@ -14,6 +14,7 @@ use crate::ha::{self, Entity};
 #[derive(Debug)]
 pub enum ClientCmd {
     Start(Session),
+    Check,
     Call {
         entity: String,
         state: String,
@@ -47,6 +48,7 @@ pub enum ClientEv {
         path: String,
     },
     Connection(u32),
+    Checked,
 }
 
 pub fn spawn(mut cmds: mpsc::UnboundedReceiver<ClientCmd>, out: mpsc::UnboundedSender<ClientEv>) {
@@ -56,7 +58,7 @@ pub fn spawn(mut cmds: mpsc::UnboundedReceiver<ClientCmd>, out: mpsc::UnboundedS
             if session.is_none() {
                 match cmds.recv().await {
                     Some(ClientCmd::Start(next)) => session = Some(next),
-                    Some(ClientCmd::Call { .. }) => {
+                    Some(ClientCmd::Check | ClientCmd::Call { .. }) => {
                         let _ = out.send(ClientEv::Status(26));
                     }
                     None => return,
@@ -82,6 +84,7 @@ pub fn spawn(mut cmds: mpsc::UnboundedReceiver<ClientCmd>, out: mpsc::UnboundedS
                                 _ = &mut delay => break,
                                 cmd = cmds.recv() => match cmd {
                                     Some(ClientCmd::Start(next)) => {session=Some(next);break;}
+                                    Some(ClientCmd::Check) => break,
                                     Some(ClientCmd::Call { .. }) => {}
                                     None => return,
                                 }
@@ -169,6 +172,9 @@ async fn run_once(
     let mut heartbeat = tokio::time::interval(Duration::from_secs(30));
     heartbeat.tick().await;
     let mut last_received = tokio::time::Instant::now();
+    let mut probe_id = None;
+    let probe_timeout = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(probe_timeout);
     let send = |tx: &mpsc::UnboundedSender<String>, id: i64, mut body: Value| {
         if let Some(map) = body.as_object_mut() {
             map.insert("id".into(), json!(id));
@@ -183,6 +189,14 @@ async fn run_once(
                         writer.abort();
                         return Loop::Retry { session: next, immediate: true };
                     }
+                    Some(ClientCmd::Check) => {
+                        if ready && probe_id.is_none() {
+                            next_id += 1;
+                            probe_id = Some(next_id);
+                            probe_timeout.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(5));
+                            send(&tx, next_id, json!({"type": "ping"}));
+                        }
+                    }
                     Some(ClientCmd::Call { entity, state, pressed }) => {
                         if ready && pressed >= ready_at {
                             send_service(&tx, &mut next_id, &mut service_ids, out, &entity, &state);
@@ -193,6 +207,11 @@ async fn run_once(
                         return Loop::Stop;
                     }
                 }
+            }
+            _ = &mut probe_timeout, if probe_id.is_some() => {
+                let _ = out.send(ClientEv::Connection(113));
+                writer.abort();
+                return Loop::Retry { session, immediate: false };
             }
             _ = heartbeat.tick() => {
                 if !ready {
@@ -244,6 +263,10 @@ async fn run_once(
                         state_id = Some(next_id);
                         pending.push((next_id, "events"));
                         send(&tx, next_id, json!({"type": "subscribe_events", "event_type": "state_changed"}));
+                    }
+                    "pong" if probe_id.is_some() && data.get("id").and_then(Value::as_i64) == probe_id => {
+                        probe_id = None;
+                        let _ = out.send(ClientEv::Checked);
                     }
                     "ping" => {
                         let id = data.get("id").cloned().unwrap_or(Value::Null);
@@ -383,6 +406,79 @@ async fn register(session: &Session) -> Result<String, RegistrationError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn manual_probe_only_accepts_its_own_pong() {
+        tokio::time::timeout(Duration::from_secs(5), probe_connected_socket())
+            .await
+            .expect("connection probe stalled");
+    }
+
+    async fn probe_connected_socket() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let session = Session {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            token: "test".into(),
+            webhook_id: "registered".into(),
+            device_id: "test".into(),
+            device_name: "test".into(),
+        };
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (out, mut events) = mpsc::unbounded_channel();
+        spawn(rx, out);
+        tx.send(ClientCmd::Start(session)).unwrap();
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        socket
+            .send(Message::text(r#"{"type":"auth_ok"}"#))
+            .await
+            .unwrap();
+        for _ in 0..3 {
+            let frame = socket.next().await.unwrap().unwrap();
+            let req: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+            socket
+                .send(Message::text(
+                    json!({
+                        "type":"result", "id":req["id"], "success":true, "result":[]
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+        }
+        while !matches!(events.recv().await.unwrap(), ClientEv::Connection(22)) {}
+        for _ in 0..2 {
+            tx.send(ClientCmd::Check).unwrap();
+            let frame = socket.next().await.unwrap().unwrap();
+            let ping: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+            assert_eq!(ping["type"], "ping");
+            socket
+                .send(Message::text(r#"{"type":"pong","id":0}"#))
+                .await
+                .unwrap();
+            // The server ping provides a barrier after the unrelated pong.
+            socket
+                .send(Message::text(r#"{"type":"ping","id":700}"#))
+                .await
+                .unwrap();
+            let response = socket.next().await.unwrap().unwrap();
+            let pong: Value = serde_json::from_str(response.to_text().unwrap()).unwrap();
+            assert_eq!(pong, json!({"type":"pong","id":700}));
+            assert!(events.try_recv().is_err());
+            socket
+                .send(Message::text(
+                    json!({"type":"pong","id":ping["id"]}).to_string(),
+                ))
+                .await
+                .unwrap();
+            assert!(matches!(events.recv().await, Some(ClientEv::Checked)));
+        }
+        socket.close(None).await.unwrap();
+        assert!(matches!(
+            events.recv().await,
+            Some(ClientEv::Connection(24))
+        ));
+    }
 
     #[tokio::test]
     async fn connection_waits_for_subscriptions_and_reports_failure_or_disconnect() {

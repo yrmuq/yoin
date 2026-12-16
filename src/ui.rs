@@ -66,11 +66,6 @@ fn dropdown_style(theme: &Theme) -> iced::widget::overlay::menu::Style {
     style.border.color = surface(theme, 0.45);
     style.selected_background = surface(theme, 0.24).into();
     style.selected_text_color = theme.palette().text;
-    style.shadow = iced::Shadow {
-        color: Color::BLACK.scale_alpha(0.18),
-        offset: iced::Vector::new(0., 2.),
-        blur_radius: 6.,
-    };
     style
 }
 
@@ -242,6 +237,7 @@ impl Panel {
             "configure",
             "window-pin",
             "akonadi-phone-home",
+            "view-refresh",
             "edit",
             "view-visible",
             "view-hidden"
@@ -275,6 +271,13 @@ impl Panel {
             .padding([6, 9])
             .on_press_maybe(msg)
             .style(|_, s| button_style(&self.palette, s, false, ButtonKind::Control))
+            .into()
+    }
+    fn icon_action(&self, content: El<'static>, msg: Option<Message>) -> El<'_> {
+        button(container(content).center(32))
+            .padding(0)
+            .on_press_maybe(msg)
+            .style(|_, s| button_style(&self.palette, s, false, ButtonKind::Tool))
             .into()
     }
     fn tool(
@@ -777,6 +780,7 @@ impl App {
 
     fn connection(&self) -> El<'_> {
         let c = &self.ui.catalog;
+        let submit = self.needs_connection_save().then_some(M::SaveAndConnect);
         let masked = !self.reveal && !self.token.is_empty() && self.token == self.ui.config.token;
         let token = row![
             text_input(
@@ -786,14 +790,9 @@ impl App {
             .style(input_style)
             .secure(!self.reveal)
             .on_input(M::Token)
-            .on_submit(M::Connect(false))
+            .on_submit_maybe(submit.clone())
             .padding(7),
-            self.ui.tool(
-                if self.reveal {
-                    "Hide token"
-                } else {
-                    "Show token"
-                },
+            self.ui.icon_action(
                 self.ui.icon(
                     if self.reveal {
                         "view-hidden"
@@ -803,19 +802,46 @@ impl App {
                     20,
                     self.ui.palette.text
                 ),
-                M::Reveal,
-                usize::MAX,
-                false
+                Some(M::Reveal)
             )
         ]
         .spacing(5);
-        let status = c.status(self.ui.connection, &[]);
-        let color = if self.ui.connection == 22 {
-            Color::from_rgb8(39, 174, 96)
+        let p = &self.ui.palette;
+        let status = if self.checking_connection {
+            self.ui.tr("Checking connection…")
         } else {
-            color(self.ui.palette.text)
+            c.status(self.ui.connection, &[])
         };
-        let form = column![
+        let ink = if self.ui.connection == 22 && !self.checking_connection {
+            if p.window.is_dark() {
+                Color::from_rgb8(65, 203, 125)
+            } else {
+                Color::from_rgb8(20, 118, 65)
+            }
+        } else {
+            color(p.text)
+        };
+        let check = self.can_check_connection();
+        let banner = container(
+            row![
+                space().width(32),
+                text(status)
+                    .width(Fill)
+                    .center()
+                    .font(self.ui.bold())
+                    .size(self.ui.font_size.0 + 3.)
+                    .color(ink),
+                self.ui.icon_action(
+                    self.ui
+                        .icon("view-refresh", 22, if check { p.text } else { p.inactive }),
+                    check.then_some(M::CheckConnection),
+                )
+            ]
+            .align_y(Center),
+        )
+        .padding(6)
+        .style(move |_| frame(p.button, p.frame));
+        let mut form = column![
             self.ui.heading("Home Assistant"),
             self.field(
                 "Address",
@@ -823,6 +849,7 @@ impl App {
                     .style(input_style)
                     .padding(7)
                     .on_input(M::Address)
+                    .on_submit_maybe(submit.clone())
             ),
             self.field("Token", token),
             self.field(
@@ -831,19 +858,15 @@ impl App {
                     .style(input_style)
                     .padding(7)
                     .on_input(M::DeviceName)
-                    .on_submit(M::Connect(false))
+                    .on_submit_maybe(submit.clone())
             ),
-            text(c.tr(6)).size(13),
-            iced::widget::rule::horizontal(1),
-            text(status).color(color),
-            row![
-                self.ui.action("Connect", Some(M::Connect(false))),
-                self.ui.action("Save", Some(M::Connect(true)))
-            ]
-            .spacing(8)
+            banner
         ]
         .spacing(12)
         .padding([2, 10]);
+        if submit.is_some() {
+            form = form.push(self.ui.action("Save & Connect", submit));
+        }
         scroll(form).height(Fill).into()
     }
     fn selected(&self) -> El<'_> {
@@ -867,28 +890,20 @@ impl App {
                 .on_press(M::Press(i))
                 .interaction(iced::mouse::Interaction::Grab);
             let mut actions = row![
-                self.ui.tool(
-                    "Edit",
-                    self.ui.icon("edit", 18, p.text),
-                    M::Edit(i),
-                    usize::MAX,
-                    false
-                ),
+                self.ui
+                    .icon_action(self.ui.icon("edit", 18, p.text), Some(M::Edit(i))),
                 area
             ]
             .spacing(10)
             .align_y(Center);
             if cfg.buttons.len() > 1 {
                 actions = actions.push(
-                    self.ui.tool(
-                        "Remove",
+                    self.ui.icon_action(
                         text("×")
                             .size(21)
                             .color(Color::from_rgb8(218, 68, 83))
                             .into(),
-                        M::Remove(i),
-                        usize::MAX,
-                        false,
+                        Some(M::Remove(i)),
                     ),
                 );
             }
@@ -910,7 +925,6 @@ impl App {
             rows = rows.push(mouse_area(item).on_enter(M::Hover(i)));
         }
         column![
-            text(self.ui.catalog.tr(74)).size(13),
             scroll(rows).height(Fill),
             self.ui.action(
                 "Add",
@@ -1175,6 +1189,7 @@ mod tests {
     fn menus_and_inputs_use_distinct_opaque_surfaces() {
         for theme in [Theme::Light, Theme::Dark] {
             let menu = dropdown_style(&theme);
+            assert_eq!(menu.shadow.color.a, 0.);
             let button = menu_style(&theme, pick_list::Status::Active);
             assert_ne!(menu.background, button.background);
             for background in [

@@ -6,6 +6,8 @@
 
 ## Required Behavior
 
+- Default to tray animations and manual update checks. Preserve explicitly saved values.
+
 - Turning off notifications clears local history and both attachment directories and hides the triangle. Preserve the configured history limit for reactivation.
 - Start with KDE defaults to enabled. Respect a saved opt-out across upgrades and appearance resets.
 
@@ -13,6 +15,7 @@
 - Keep the Home Assistant button at the top left of the tray panel. Show connection status on hover and open Settings if no address is set. Use fills, never accent borders, for active tray controls.
 - On compatible Plasma Wayland, only Settings may create a taskbar window. A native fallback window is acceptable on X11 and Wayland without layer-shell. Leave user KWin rules untouched.
 - A Home Assistant notification is missed when Yoin is stopped because mobile_app uses a live local push channel. Keep the connection alive when all windows are closed.
+- Probe the saved Home Assistant session when Settings opens or the circular arrow is pressed. Only Save & Connect may apply unsaved edits.
 - Do not replay actions after a reconnect. Only dispatch presses from the current ready session.
 - Keep the Dev tab hidden until five logo clicks within two seconds. A second sequence hides it. Revealing it does not select it.
 - Reserve all tile columns and a fixed layer height. Changing notification count must leave the panel anchored and unused space click-through.
@@ -20,6 +23,8 @@
 - Keep entity, label and icon aligned through edits, drag and drop, and migration. Saved credentials and webhook registration must survive upgrades.
 
 ## Compatibility Workarounds
+
+- Keep dropdowns shadow-free until the software renderer clips shadows to the redraw area. Repainting a hovered row otherwise darkens neighboring rows.
 
 - Keep the iced_tiny_skia patch until cached text uses measured glyph bounds for clipping. Otherwise partially visible options overlap the menu button.
 

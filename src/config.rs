@@ -69,12 +69,12 @@ impl Default for Config {
             lock_window_size: true,
             notifications: true,
             autostart: true,
-            auto_check_updates: true,
+            auto_check_updates: false,
             language: "system".into(),
             theme: "system".into(),
             panel_scale: 100,
             panel_position: 0,
-            tray_animations: false,
+            tray_animations: true,
             tile_columns: 3,
             history: vec![],
             layout: "list".into(),
@@ -275,7 +275,7 @@ impl Config {
         self.settings_height = DEFAULT_SETTINGS_HEIGHT;
         self.logo_size = DEFAULT_LOGO_SIZE;
         self.lock_window_size = true;
-        self.auto_check_updates = true;
+        self.auto_check_updates = false;
         self.button_icon_scale = DEFAULT_BUTTON_ICON_SCALE;
         self.tile_content_offset = DEFAULT_TILE_CONTENT_OFFSET;
     }
@@ -287,7 +287,7 @@ impl Config {
         self.panel_scale = 100;
         self.panel_position = 0;
         self.tile_columns = 3;
-        self.tray_animations = false;
+        self.tray_animations = true;
         self.button_icon_scale = DEFAULT_BUTTON_ICON_SCALE;
         self.tile_content_offset = DEFAULT_TILE_CONTENT_OFFSET;
         self.set_history_count(3);
@@ -431,7 +431,7 @@ mod tests {
             (600, 650, 100)
         );
         assert!(cfg.lock_window_size);
-        assert!(cfg.auto_check_updates);
+        assert!(!cfg.auto_check_updates && cfg.tray_animations);
         assert_eq!(cfg.icons, vec![String::new()]);
     }
 
@@ -474,7 +474,8 @@ mod tests {
         assert_eq!(cfg.icons, ["", "fan"]);
         assert!(!record_window_size(&mut cfg, 800, 700));
         cfg.lock_window_size = false;
-        cfg.auto_check_updates = false;
+        cfg.auto_check_updates = true;
+        cfg.tray_animations = false;
         assert!(record_window_size(&mut cfg, 800, 700));
         assert!(!record_window_size(&mut cfg, 800, 700));
         let restored =
@@ -484,7 +485,7 @@ mod tests {
             (800, 700)
         );
         assert!(!restored.lock_window_size);
-        assert!(!restored.auto_check_updates);
+        assert!(restored.auto_check_updates && !restored.tray_animations);
     }
 
     #[test]
