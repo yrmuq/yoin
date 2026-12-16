@@ -216,11 +216,11 @@ impl App {
 
     fn key(&mut self, id: Id, key: Key, shift: bool) -> Task<Message> {
         if self.ui.panel == Some(id) {
-            let mut controls = vec![];
+            let mut controls = vec![Home];
             if self.ui.config.notice_limit > 0 {
                 controls.push(ToggleHistory);
             }
-            controls.extend([Home, Settings, Pin]);
+            controls.extend([Settings, Pin]);
             controls.extend((0..self.ui.config.buttons.len()).map(Call));
             if !self.ui.config.notices_hidden {
                 controls.extend(

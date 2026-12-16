@@ -20,7 +20,8 @@ copyright (C) 2026 yrmuq, GPL-3.0-or-later.
 https://github.com/yrmuq/shinpi
 
 KDE Breeze contributors retain copyright in the bundled icons.
-See ui/icons/COPYING and the individual SVG headers, including open-link.svg.
+See ui/icons/COPYING and the individual SVG headers.
+The fallback home icon is original Yoin artwork under GPL-3.0-or-later.
 The third_party directory contains the patched iced_winit (MIT) and
 softbuffer (MIT OR Apache-2.0) sources with their license files.
 See README.md and packaging/appimage/BUNDLED.txt for the linked libraries.

@@ -6,6 +6,8 @@
 
 ## Required Behavior
 
+- In Settings, reserve the accent border for the selected tab. Use neutral borders for other controls, including hovered and focused inputs.
+- Keep the Home Assistant button at the top left of the tray panel. Show connection status on hover and open Settings if no address is set. Use fills, never accent borders, for active tray controls.
 - On compatible Plasma Wayland, only Settings may create a taskbar window. A native fallback window is acceptable on X11 and Wayland without layer-shell. Leave user KWin rules untouched.
 - A Home Assistant notification is missed when Yoin is stopped because mobile_app uses a live local push channel. Keep the connection alive when all windows are closed.
 - Do not replay actions after a reconnect. Only dispatch presses from the current ready session.

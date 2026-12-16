@@ -43,6 +43,7 @@ Yoin puts Home Assistant controls and local push notifications in the KDE Plasma
 | :--- | :--- |
 | Connection | Enter your server URL, a long-lived access token and a device name. Connect keeps Settings open. Save closes it. |
 | Left click (tray) | Open or close the button window. |
+| House (top left) | Open Home Assistant in the browser. Without a configured address, open Settings. |
 | Right click (tray) | Settings and Quit. |
 | Token field | Show or hide the saved long-lived access token. |
 | Button | Run the bound entity. The window stays open. An empty button opens Settings. |
@@ -107,7 +108,7 @@ Packages are distributed through GitHub Releases. `yoin` is not listed on Flathu
 
 | Component | Upstream | License | Integration Details |
 | --- | --- | --- | --- |
-| Breeze icons | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later`. `open-link.svg` is `LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL` | Bundled SVG icons for buttons and controls. |
+| Breeze icons | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later` | Bundled SVG icons for buttons and controls. |
 | Shinpi | [yrmuq/shinpi](https://github.com/yrmuq/shinpi) | `GPL-3.0-or-later` | Tray layout, themes and window lifecycle. |
 | `iced` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Interface and window management. |
 | `iced_winit` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Synchronous window resizing on Wayland. |
