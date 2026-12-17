@@ -57,7 +57,7 @@ Yoin puts Home Assistant controls and local push notifications in the KDE Plasma
 | Pencil (Devices) | Choose the Home Assistant entity, tray label, and Breeze icon. Save applies changes. Click the top-right `×` or outside the editor to discard changes. |
 | Left-button drag (Devices) | Reorder the cards and their corresponding tray buttons. |
 | Button icon size (Dev) | Scale the entity icons in the tray. The default is 140%. |
-| Tile content vertical offset (Dev) | Move the tile icon and label together. Negative values move them up, positive values move them down. The default is −6 px. |
+| Tile content vertical offset (Dev) | Move the tile icon and label together. Negative values move them up, positive values move them down. The default is −2 px. |
 
 Tray panel animations are enabled by default. Update checks are manual unless you enable “Automatically check for updates” in Dev.
 

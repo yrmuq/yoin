@@ -13,7 +13,7 @@ pub const DEFAULT_SETTINGS_WIDTH: u32 = 600;
 pub const DEFAULT_SETTINGS_HEIGHT: u32 = 650;
 pub const DEFAULT_LOGO_SIZE: u32 = 100;
 pub const DEFAULT_BUTTON_ICON_SCALE: u32 = 140;
-pub const DEFAULT_TILE_CONTENT_OFFSET: i32 = -6;
+pub const DEFAULT_TILE_CONTENT_OFFSET: i32 = -2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -42,6 +42,11 @@ pub struct Config {
     #[serde(skip_serializing)]
     pub button_size: u32,
     pub button_icon_scale: u32,
+    #[serde(
+        rename = "tile_content_offset_px",
+        alias = "tile_content_offset",
+        skip_serializing_if = "is_default_tile_offset"
+    )]
     pub tile_content_offset: i32,
     pub notices_hidden: bool,
     pub notice_limit: u32,
@@ -183,6 +188,10 @@ pub fn button_icon_edge(cfg: &Config) -> f32 {
     (base * cfg.button_icon_scale as f32 / 100.0).clamp(8.0, limit.max(8.0))
 }
 
+fn is_default_tile_offset(value: &i32) -> bool {
+    *value == DEFAULT_TILE_CONTENT_OFFSET
+}
+
 fn is_default_settings_width(value: &u32) -> bool {
     *value == DEFAULT_SETTINGS_WIDTH
 }
@@ -240,7 +249,12 @@ pub fn load_config(path: &Path) -> std::io::Result<Config> {
     };
     let value: serde_json::Value = serde_json::from_str(&raw)?;
     let legacy = value.get("panel_scale").is_none();
+    // Old builds wrote -6 even when the user never adjusted the tiles.
+    let old_default = value.get("tile_content_offset").and_then(|v| v.as_i64()) == Some(-6);
     let mut cfg: Config = serde_json::from_value(value)?;
+    if old_default {
+        cfg.tile_content_offset = DEFAULT_TILE_CONTENT_OFFSET;
+    }
     if legacy {
         cfg.panel_scale = cfg.button_size.clamp(32, 80) * 100 / 40;
     }
@@ -422,7 +436,7 @@ mod tests {
         assert_eq!(cfg.layout, "list");
         assert_eq!(cfg.button_size, 40);
         assert_eq!(cfg.button_icon_scale, 140);
-        assert_eq!(cfg.tile_content_offset, -6);
+        assert_eq!(cfg.tile_content_offset, -2);
         assert!(!cfg.notices_hidden);
         assert_eq!(cfg.notice_limit, 3);
         assert_eq!(cfg.labels, vec![String::new()]);
@@ -503,6 +517,22 @@ mod tests {
         assert!(button_icon_edge(&cfg) <= 41.0);
         cfg.layout = "list".into();
         assert!(button_icon_edge(&cfg) <= 28.0);
+    }
+
+    #[test]
+    fn old_tile_default_changes_once_and_manual_offsets_survive_restart() {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
+        for (old, expected) in [(-6, -2), (-4, -4), (0, 0), (6, 6)] {
+            fs::write(&path, format!(r#"{{"tile_content_offset":{old}}}"#)).unwrap();
+            let mut cfg = load_config(&path).unwrap();
+            assert_eq!(cfg.tile_content_offset, expected);
+            save_config(&cfg, &path).unwrap();
+            assert_eq!(load_config(&path).unwrap().tile_content_offset, expected);
+            cfg.tile_content_offset = -6;
+            save_config(&cfg, &path).unwrap();
+            assert_eq!(load_config(&path).unwrap().tile_content_offset, -6);
+        }
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -25,6 +25,8 @@
 
 ## Compatibility Workarounds
 
+- Only the legacy tile offset key treats −6 px as the old default. The current key must preserve a manual −6 px selection after restart.
+
 - Keep dropdowns shadow-free until the software renderer clips shadows to the redraw area. Repainting a hovered row otherwise darkens neighboring rows.
 
 - Keep the iced_tiny_skia patch until cached text uses measured glyph bounds for clipping. Otherwise partially visible options overlap the menu button.
