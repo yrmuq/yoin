@@ -20,3 +20,7 @@ desktop:
   key_sha256: 3bfbccf12af327f39d352bd8e7907fab653ecb02f6266fcdd214545683e5d0ae
   url: https://yrmuq.github.io/yoin/
   config: yoin/config.json
+  key_transition:
+    from: v0.21.0
+    to: v1.0.0
+    ref_sha256: c556f6e4befe23e51ecbc41f3cee3a2c01bdac4ac53453d3326c8c137ea4e33f
