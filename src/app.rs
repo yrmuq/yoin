@@ -32,6 +32,9 @@ impl App {
                 );
             }
         }
+        if self.connection_check.spinning() {
+            list.push(iced::time::every(Duration::from_millis(16)).map(|_| CheckFrame));
+        }
         if self.ui.config.history.iter().any(notices::Note::closing) {
             list.push(iced::time::every(Duration::from_millis(16)).map(|_| Tick));
         }
@@ -94,7 +97,7 @@ impl App {
     }
 
     fn open_settings(&mut self) -> Task<Message> {
-        self.check_connection();
+        self.check_connection(false);
         let dismiss = if self.ui.pinned {
             Task::none()
         } else {
@@ -364,7 +367,8 @@ impl App {
     pub fn update(&mut self, msg: Message) -> Task<Message> {
         // Settings-only input must not rebuild a pinned layer.
         let settings_only = match &msg {
-            CheckInput
+            CheckFrame
+            | CheckInput
             | Input(_, _)
             | Tab(_)
             | Hover(_)
@@ -479,7 +483,7 @@ impl App {
             }
             SaveAndConnect => return self.save_and_connect(),
             CheckConnection => {
-                self.check_connection();
+                self.check_connection(true);
                 return Task::none();
             }
             Notifications(enabled) => {
@@ -556,6 +560,7 @@ impl App {
                     }
                     if self.settings == Some(id) {
                         self.settings = None;
+                        self.connection_check.stop_spin();
                         self.reveal = false;
                         self.address = self.ui.config.url.clone();
                         self.token = self.ui.config.token.clone();
@@ -617,6 +622,10 @@ impl App {
                 }
                 return Task::none();
             }
+            CheckFrame => {
+                self.connection_check.advance(Instant::now());
+                return Task::none();
+            }
             Frame(id) => return self.frame(id),
             Tick => {
                 let mut changed = false;
@@ -638,11 +647,14 @@ impl App {
                 }
             }
             Tab(tab) => {
+                if tab != 0 {
+                    self.connection_check.stop_spin();
+                }
                 self.tab = tab;
                 self.drag = None;
                 self.input = None;
                 if tab == 0 {
-                    self.check_connection();
+                    self.check_connection(false);
                 } else if tab == 3 {
                     self.check_updates(true);
                 }

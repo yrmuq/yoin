@@ -152,20 +152,25 @@ impl Panel {
         }
     }
 
-    fn fit_name(&self, name: &str, width: f32) -> String {
+    fn label(&self, name: &str, font: Font) -> impl iced::advanced::text::Paragraph {
         use iced::advanced::text::{self, Paragraph};
         type Label = <iced::Renderer as text::Renderer>::Paragraph;
-        let paragraph = Label::with_text(text::Text {
+        Label::with_text(text::Text {
             content: name,
             bounds: Size::new(f32::INFINITY, f32::INFINITY),
             size: self.font_size,
-            font: self.font,
+            font,
             align_x: Default::default(),
             align_y: iced::alignment::Vertical::Top,
             line_height: Default::default(),
             shaping: Default::default(),
             wrapping: text::Wrapping::None,
-        });
+        })
+    }
+
+    fn fit_name(&self, name: &str, width: f32) -> String {
+        use iced::advanced::text::Paragraph;
+        let paragraph = self.label(name, self.font);
         if paragraph.min_width() <= width {
             return name.to_owned();
         }
@@ -244,6 +249,9 @@ impl Panel {
         );
     }
     fn icon(&self, name: &str, size: u32, ink: Rgb) -> El<'static> {
+        self.rotated_icon(name, size, ink, 0.)
+    }
+    fn rotated_icon(&self, name: &str, size: u32, ink: Rgb, angle: f32) -> El<'static> {
         let Some(icon) = self.graphics.get(name) else {
             return space().width(size).into();
         };
@@ -251,12 +259,17 @@ impl Panel {
             icons::Graphic::Vector(h) => {
                 let color = icon.tint.then(|| color(ink));
                 svg(h.clone())
+                    .rotation(angle)
                     .width(size)
                     .height(size)
                     .style(move |_, _| svg::Style { color })
                     .into()
             }
-            icons::Graphic::Bitmap(h) => image(h.clone()).width(size).height(size).into(),
+            icons::Graphic::Bitmap(h) => image(h.clone())
+                .rotation(angle)
+                .width(size)
+                .height(size)
+                .into(),
         }
     }
     fn tr(&self, s: &str) -> String {
@@ -808,12 +821,17 @@ impl App {
         ]
         .spacing(5);
         let p = &self.ui.palette;
+        use iced::advanced::text::Paragraph;
+        // Reserve the widest localized status so the refresh target never moves.
+        let labels = [21, 22, 26, 187].map(|id| c.tr(id)).join("\n");
+        let status_width = self.ui.label(&labels, self.ui.bold()).min_width().ceil() + 2.;
+        let checking = self.connection_check.active();
         let (status, detail) = match self.ui.connection {
-            _ if self.checking_connection => (self.ui.tr("Checking connection…"), None),
+            _ if checking => (c.tr(187), None),
             code @ (21 | 22 | 26) => (c.tr(code), None),
             code => (c.tr(26), Some(c.status(code, &[]))),
         };
-        let ink = if self.ui.connection == 22 && !self.checking_connection {
+        let ink = if self.ui.connection == 22 && !checking {
             if p.window.is_dark() {
                 Color::from_rgb8(65, 203, 125)
             } else {
@@ -828,14 +846,26 @@ impl App {
         let banner = container(
             row![
                 space().width(32),
-                text(status).font(self.ui.bold()).color(ink),
+                text(status)
+                    .font(self.ui.bold())
+                    .width(status_width)
+                    .center()
+                    .color(ink),
                 self.ui.icon_action(
-                    self.ui
-                        .icon("view-refresh", 18, if check { p.text } else { p.inactive }),
+                    self.ui.rotated_icon(
+                        "view-refresh",
+                        18,
+                        if check || checking {
+                            p.text
+                        } else {
+                            p.inactive
+                        },
+                        self.connection_check.angle(Instant::now())
+                    ),
                     check.then_some(M::CheckConnection),
                 )
             ]
-            .spacing(10)
+            .spacing(3)
             .align_y(Center),
         )
         .padding([0, 4])

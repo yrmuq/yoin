@@ -37,26 +37,33 @@ impl Pipeline {
         bounds: Rectangle,
         opacity: f32,
         pixels: &mut tiny_skia::PixmapMut<'_>,
-        transform: Transform,
+        rotation: f32,
         clip_mask: Option<&tiny_skia::Mask>,
     ) {
         if let Some(image) = self.cache.borrow_mut().draw(
             handle,
             color,
-            Size::new(
-                (bounds.width * transform.sx) as u32,
-                (bounds.height * transform.sy) as u32,
-            ),
+            Size::new(bounds.width as u32, bounds.height as u32),
         ) {
+            // Rotate the cached raster around its pixel center. Rotation must
+            // never change its cache dimensions or its position on screen.
+            let x = bounds.x as i32;
+            let y = bounds.y as i32;
+            let transform = Transform::from_rotate_at(
+                rotation.to_degrees(),
+                x as f32 + image.width() as f32 / 2.0,
+                y as f32 + image.height() as f32 / 2.0,
+            );
             pixels.draw_pixmap(
-                (bounds.x * transform.sx) as i32,
-                (bounds.y * transform.sy) as i32,
+                x,
+                y,
                 image,
                 &tiny_skia::PixmapPaint {
                     opacity,
+                    quality: tiny_skia::FilterQuality::Bilinear,
                     ..tiny_skia::PixmapPaint::default()
                 },
-                Transform::default(),
+                transform,
                 clip_mask,
             );
         }

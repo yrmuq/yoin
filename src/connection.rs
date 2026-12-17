@@ -1,11 +1,50 @@
 use super::*;
 use client::{ClientCmd, ClientEv, Session};
 
+// A fast reply must not cut the animation short. A finished turn is not a reply.
+#[derive(Default)]
+pub struct ConnectionCheck {
+    pending: bool,
+    spin: Option<Instant>,
+}
+
+impl ConnectionCheck {
+    const TURN: Duration = Duration::from_secs(1);
+
+    pub fn active(&self) -> bool {
+        self.pending || self.spinning()
+    }
+
+    pub fn spinning(&self) -> bool {
+        self.spin.is_some()
+    }
+
+    pub fn angle(&self, now: Instant) -> f32 {
+        self.spin.map_or(0., |start| {
+            let elapsed = now.saturating_duration_since(start).min(Self::TURN);
+            std::f32::consts::TAU * elapsed.div_duration_f32(Self::TURN)
+        })
+    }
+
+    pub fn advance(&mut self, now: Instant) {
+        if self
+            .spin
+            .is_some_and(|start| now.saturating_duration_since(start) >= Self::TURN)
+        {
+            self.spin = None;
+        }
+    }
+
+    pub fn stop_spin(&mut self) {
+        self.spin = None;
+    }
+}
+
 impl App {
     pub fn start_client(&mut self) {
         let c = &self.ui.config;
         self.generation += 1;
-        self.checking_connection = false;
+        self.connection_check = ConnectionCheck::default();
         let generation = self.generation;
         let (tx, rx) = unbounded_channel();
         let (output, mut events) = unbounded_channel();
@@ -40,10 +79,10 @@ impl App {
         !cfg.url.is_empty()
             && !cfg.token.is_empty()
             && self.ui.connection != 21
-            && !self.checking_connection
+            && !self.connection_check.active()
     }
 
-    pub fn check_connection(&mut self) {
+    pub fn check_connection(&mut self, manual: bool) {
         if !self.can_check_connection() {
             return;
         }
@@ -53,9 +92,12 @@ impl App {
                 .as_ref()
                 .is_some_and(|tx| tx.send(ClientCmd::Check).is_ok())
         {
-            self.checking_connection = true;
+            self.connection_check.pending = true;
         } else {
             self.start_client();
+        }
+        if manual {
+            self.connection_check.spin = Some(Instant::now());
         }
     }
 
@@ -123,9 +165,9 @@ impl App {
     pub fn client_event(&mut self, ev: ClientEv) -> bool {
         let cfg = &mut self.ui.config;
         match ev {
-            ClientEv::Checked => self.checking_connection = false,
+            ClientEv::Checked => self.connection_check.pending = false,
             ClientEv::Connection(code) => {
-                self.checking_connection = false;
+                self.connection_check.pending = false;
                 self.ui.connection = code;
                 if code == 21 || code == 22 {
                     self.error.clear();
@@ -205,5 +247,38 @@ impl App {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fast_reply_keeps_one_turn_and_slow_reply_keeps_checking() {
+        let start = Instant::now();
+        let mut check = ConnectionCheck {
+            pending: true,
+            spin: Some(start),
+        };
+        let quarter = start + Duration::from_millis(250);
+        let end = start + Duration::from_secs(1);
+        check.pending = false;
+        check.advance(quarter);
+        assert!(check.active());
+        assert_eq!(check.angle(quarter), std::f32::consts::FRAC_PI_2);
+        check.advance(end - Duration::from_millis(1));
+        assert!(check.active());
+        check.advance(end);
+        assert!(!check.active());
+        assert_eq!(check.angle(end), 0.);
+
+        check.pending = true;
+        check.spin = Some(start);
+        check.advance(end);
+        assert!(!check.spinning());
+        assert!(check.active());
+        check.pending = false;
+        assert!(!check.active());
     }
 }

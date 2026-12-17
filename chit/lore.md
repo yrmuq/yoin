@@ -16,6 +16,7 @@
 - On compatible Plasma Wayland, only Settings may create a taskbar window. A native fallback window is acceptable on X11 and Wayland without layer-shell. Leave user KWin rules untouched.
 - A Home Assistant notification is missed when Yoin is stopped because mobile_app uses a live local push channel. Keep the connection alive when all windows are closed.
 - Probe the saved Home Assistant session when Settings opens or the circular arrow is pressed. Only Save & Connect may apply unsaved edits.
+- Keep the connection banner stationary during manual checks. Show one clockwise turn over one second even for fast replies, and wait for an actual response before reporting success.
 - Do not replay actions after a reconnect. Only dispatch presses from the current ready session.
 - Keep the Dev tab hidden until five logo clicks within two seconds. A second sequence hides it. Revealing it does not select it.
 - Reserve all tile columns and a fixed layer height. Changing notification count must leave the panel anchored and unused space click-through.
@@ -30,7 +31,8 @@
 
 - Prefer portal color changes in Flatpak because a replaced kdeglobals file can stay stale. Keep the file fallback until all supported desktops expose a preference.
 - Keep the softbuffer ARGB8888 and iced_winit synchronous resize patches until upstream preserves transparency and updates Wayland viewports on resize.
-- Rotate the switch in its SVG viewBox until tiny-skia can rotate the widget without clipping it.
+- Keep the SVG rotation patch until upstream tiny-skia rotates the cached raster around its center. Using the rotation matrix diagonal as the scale shrinks and displaces the arrow.
+- Rotate the switch in its SVG viewBox to keep its corners within the icon bounds.
 
 ## External Compatibility Constraints
 
