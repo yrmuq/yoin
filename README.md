@@ -16,11 +16,14 @@
 
 ---
 
-A native KDE tray program for Home Assistant. It keeps a websocket open, shows up to ten buttons, and receives notifications through the `mobile_app` local push channel. The windows are `slint`. There is no browser engine.
+> [!WARNING]
+> Yoin is an independent project. It uses Home Assistant's local API and adapts the tray and window code from [Shinpi](https://github.com/yrmuq/shinpi). It has no affiliation with the Open Home Foundation.
 
-<p align="center">
-  <img src="assets/screenshot.webp" alt="screenshot" width="59%">
-</p>
+---
+
+Yoin puts Home Assistant controls and local push notifications in the KDE Plasma tray. The Rust client keeps its WebSocket connection open while the native `iced` windows are closed.
+
+<p align="center"><img src="assets/screenshot.webp" alt="screenshot" width="59%"></p>
 
 ---
 
@@ -38,16 +41,27 @@ A native KDE tray program for Home Assistant. It keeps a websocket open, shows u
 
 | Input | Action |
 | :--- | :--- |
+| Connection | Enter your server URL, a long-lived access token and a device name. Save & Connect appears for incomplete or changed settings and keeps the window open. |
+| Circular arrow in Connection | Check the saved connection without applying edits. Opening Settings also checks the connection. |
 | Left click (tray) | Open or close the button window. |
+| House (top left) | Open Home Assistant in the browser. Without a configured address, open Settings. |
 | Right click (tray) | Settings and Quit. |
-| Token field | Show a fixed `*****` mask while hidden; the eye button reveals or hides the full token. |
+| Eye beside the token | Show or hide the saved long-lived access token. |
 | Button | Run the bound entity. The window stays open. An empty button opens Settings. |
-| Pencil (Devices) | Choose the Home Assistant entity, tray label, and Breeze icon. |
+| General | Choose the language, theme, list or square tiles, scale, 3–6 columns, position, animation and history limit. |
+| Start with KDE in General | Launch at login. Enabled by default. |
+| Enable notifications in General → Notifications | Switch off to stop desktop notifications, hide the triangle and erase local history including saved and cached pictures. |
+| Pin | Keep the panel open when another window takes focus. |
+| Arrow | Expand or collapse recent notifications. Set their count to zero to disable history. |
+| Notification picture | Open the saved image. |
+| Pencil (Devices) | Choose the Home Assistant entity, tray label, and Breeze icon. Save applies changes. Click the top-right `×` or outside the editor to discard changes. |
 | Left-button drag (Devices) | Reorder the cards and their corresponding tray buttons. |
-| Button icon size (Dev) | Scale the entity icons in the tray; 140% is the default. |
-| Tile content vertical offset (Dev) | Move the tile icon and label together: negative values move them up, positive values move them down. The default is −6 px. |
+| Button icon size (Dev) | Scale the entity icons in the tray. The default is 140%. |
+| Tile content vertical offset (Dev) | Move the tile icon and label together. Negative values move them up, positive values move them down. The default is −2 px. |
 
-The Dev option “Automatically check for updates when opening About” is enabled by default. Disable it to use “Check for updates” in About instead. “Start with KDE” in General takes effect immediately.
+Tray panel animations are enabled by default. Update checks are manual unless you enable “Automatically check for updates” in Dev.
+
+Controls are disabled until Home Assistant confirms all subscriptions. Clicks during an outage are discarded. On Plasma Wayland with layer-shell, the panel opens next to the tray without a taskbar entry. X11 and other Wayland compositors may show an entry. You can remove old Yoin window rules in KDE System Settings.
 
 A notification uses the device name from Settings. `Fedora` is `notify.mobile_app_fedora`.
 
@@ -60,54 +74,67 @@ A notification uses the device name from Settings. `Fedora` is `notify.mobile_ap
 ### Architecture & Format Support
 
 | Format | `x86_64` | `arm64` |
-| :--- | :---: | :---: |
+| --- | :---: | :---: |
 | `AppImage` | ✅ | ❌ |
 | `Flatpak` | ✅ | ❌ |
 
 | Format | Native Wayland | Native X11 |
-| :--- | :---: | :---: |
+| --- | :---: | :---: |
 | `AppImage` | ✅ | ✅ |
 | `Flatpak` | ✅ | ✅ |
 
 ### Release Scheme
 
-`X.Y.0` releases come from feature development. Versions `X.Y.Z` with `Z` greater than 0 are weekly automated dependency and security patch releases. The weekly release uses the state of `main` at Friday 20:00 Moscow time (17:00 UTC) and is skipped when program files are unchanged since the last stable release. See the [latest stable release](https://github.com/yrmuq/yoin/releases/latest) and [all releases](https://github.com/yrmuq/yoin/releases).
+Breaking changes raise the major version. New features raise the minor version. Fixes and eligible weekly dependency or security updates raise the patch version. Each stable release provides a combined `SHA256SUMS` manifest.
+
+Download the [latest stable release](https://github.com/yrmuq/yoin/releases/latest) or browse [all releases](https://github.com/yrmuq/yoin/releases). Development builds are kept in a private draft.
 
 ### AppImage
 
-`yoin` needs a Plasma session with a StatusNotifier tray. The AppImage uses the host graphics, display and Fontconfig libraries.
+Requires `x86_64` Linux, working graphics drivers, a system D-Bus and a StatusNotifier-compatible tray. CI tests on Ubuntu 26.04 and Fedora 45. KDE Plasma is the primary desktop environment.
 
-Download the latest stable `Yoin-x86_64.AppImage` from the [latest release](https://github.com/yrmuq/yoin/releases/latest). Other builds are on the [releases page](https://github.com/yrmuq/yoin/releases).
+Get the AppImage from the [latest stable release](https://github.com/yrmuq/yoin/releases/latest) or find an earlier build in the [release archive](https://github.com/yrmuq/yoin/releases).
 
-Use [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate the AppImage and check for updates. Import only the `.AppImage`. Release AppImages point to a companion `.zsync` file with the download and checksum information.
-
-Feature and patch releases share the GitHub Latest update channel. Development drafts and test packages are standalone downloads.
+Import only `Yoin-x86_64.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate it with the desktop. The AppImage embeds a GitHub Releases URL that Gear Lever can use to find the stable `.zsync` file for delta updates.
 
 ### Flatpak
 
-Download `Yoin.flatpakref` from the [latest stable release](https://github.com/yrmuq/yoin/releases/latest). Open it in your software manager or run this command from the download directory.
+Install the `x86_64` stable branch with `Yoin.flatpakref` from the stable release. It uses the signed repository at [yrmuq.github.io/yoin](https://yrmuq.github.io/yoin/). `arm64` packages are not built. Test bundles use a separate branch.
+
+Packages are distributed through GitHub Releases. `yoin` is not listed on Flathub. Open `Yoin.flatpakref` in your software manager to install it. Subsequent updates use `flatpak update` or a compatible desktop software manager. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed Flatpak applications. The standalone `.flatpak` bundle is an additional installation option. Prefer `.flatpakref` to configure the signed update remote.
+
+For existing user installations from 0.21.0 or earlier, import the new signing key once to keep your settings and resume updates. This also sets the current repository address. For a system installation, replace `--user` with `--system`.
 
 ```sh
-flatpak install --user --from ./Yoin.flatpakref
+(
+  set -e
+  key=$(mktemp)
+  trap 'rm -f -- "$key"' EXIT
+  curl -fsSL https://yrmuq.github.io/yoin/yoin.gpg -o "$key"
+  echo "3bfbccf12af327f39d352bd8e7907fab653ecb02f6266fcdd214545683e5d0ae  $key" | sha256sum -c -
+  flatpak remote-modify --user --url=https://yrmuq.github.io/yoin/ --gpg-import="$key" yoin
+  flatpak update --user io.github.yrmuq.yoin
+)
 ```
-
-The installer adds the signed `yoin` repository on GitHub Pages. The KDE runtime comes from Flathub.
-
-Update with `flatpak update io.github.yrmuq.yoin` or your software manager. You can manage the installation and its remote with [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse).
-
-`Yoin-x86_64.flatpak` is a standalone bundle for manual installation. Use `Yoin.flatpakref` to install with the signed update remote.
-
-The stable release includes `SHA256SUMS` for both installation formats and their companion files.
 
 ---
 
 ## License & Attribution
 
-`yoin` is free software under [`GPL-3.0-or-later`](LICENSE). Notices are in [`NOTICE`](NOTICE). Bundled AppImage component licenses are in `packaging/appimage/BUNDLED.txt`.
+`yoin` is licensed under [GPL-3.0-or-later](LICENSE). See the [application error reference](docs/errors.md) for diagnostic codes. See [NOTICE](NOTICE), the [Breeze icon license](ui/icons/COPYING) and [bundled component notices](packaging/appimage/BUNDLED.txt) for attribution details.
 
 | Component | Upstream | License | Integration Details |
 | --- | --- | --- | --- |
-| `slint` | [slint-ui/slint](https://github.com/slint-ui/slint) | `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` | The windows. FemtoVG draws them. Linked into the binary. |
-| `ksni` | [iovxw/ksni](https://github.com/iovxw/ksni) | `Unlicense` | The StatusNotifier tray icon. Linked into the binary. |
-| `resvg` | [linebender/resvg](https://github.com/linebender/resvg) | `Apache-2.0 OR MIT` | Draws the one icon that has to be rotated. Linked into the binary. |
-| Breeze icons | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later`. `open-link.svg` is `LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL` | The button icons in `ui/icons`. Copied, not linked. |
+| Breeze icons | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later` | Bundled SVG icons for buttons and controls. |
+| Shinpi | [yrmuq/shinpi](https://github.com/yrmuq/shinpi) | `GPL-3.0-or-later` | Tray layout, themes and window lifecycle. |
+| `iced` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Interface and window management. |
+| `iced_tiny_skia` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Text clipping in scrollable menus. |
+| `iced_winit` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Synchronous window resizing on Wayland. |
+| `iced_exwlshell` | [waycrate/exwlshelleventloop](https://github.com/waycrate/exwlshelleventloop) | `MIT` | Wayland tray panel. |
+| `tiny-skia` | [RazrFalcon/tiny-skia](https://github.com/RazrFalcon/tiny-skia) | `BSD-3-Clause` | Software rendering. |
+| `softbuffer` | [rust-windowing/softbuffer](https://github.com/rust-windowing/softbuffer) | `MIT OR Apache-2.0` | Wayland buffers with transparency. |
+| `ksni` | [iovxw/ksni](https://github.com/iovxw/ksni) | `Unlicense` | StatusNotifier tray integration. |
+| `zbus` | [z-galaxy/zbus](https://github.com/z-galaxy/zbus) | `MIT` | Desktop notifications and portals. |
+| `tokio` | [tokio-rs/tokio](https://github.com/tokio-rs/tokio) | `MIT` | Background tasks. |
+| `tokio-tungstenite` | [snapview/tokio-tungstenite](https://github.com/snapview/tokio-tungstenite) | `MIT` | Home Assistant WebSocket connection. |
+| `reqwest` | [seanmonstar/reqwest](https://github.com/seanmonstar/reqwest) | `MIT OR Apache-2.0` | Device registration, attachments and update checks. |

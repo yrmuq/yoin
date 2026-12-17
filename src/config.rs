@@ -10,13 +10,12 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_BUTTONS: usize = 10;
 pub const DEFAULT_SETTINGS_WIDTH: u32 = 600;
-pub const DEFAULT_SETTINGS_HEIGHT: u32 = 630;
+pub const DEFAULT_SETTINGS_HEIGHT: u32 = 650;
 pub const DEFAULT_LOGO_SIZE: u32 = 100;
 pub const DEFAULT_BUTTON_ICON_SCALE: u32 = 140;
-pub const DEFAULT_TILE_CONTENT_OFFSET: i32 = -6;
-const AUTOSTART_NAME: &str = "io.github.yrmuq.yoin.desktop";
+pub const DEFAULT_TILE_CONTENT_OFFSET: i32 = -2;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub url: String,
@@ -28,13 +27,26 @@ pub struct Config {
     pub labels: Vec<String>,
     pub icons: Vec<String>,
     pub lock_window_size: bool,
+    pub notifications: bool,
     pub autostart: bool,
     pub auto_check_updates: bool,
     pub language: String,
     pub theme: String,
+    pub panel_scale: u32,
+    pub panel_position: u8,
+    pub tray_animations: bool,
+    pub tile_columns: u32,
+    #[serde(skip)]
+    pub history: Vec<crate::notices::Note>,
     pub layout: String,
+    #[serde(skip_serializing)]
     pub button_size: u32,
     pub button_icon_scale: u32,
+    #[serde(
+        rename = "tile_content_offset_px",
+        alias = "tile_content_offset",
+        skip_serializing_if = "is_default_tile_offset"
+    )]
     pub tile_content_offset: i32,
     pub notices_hidden: bool,
     pub notice_limit: u32,
@@ -60,10 +72,16 @@ impl Default for Config {
             labels: vec![String::new()],
             icons: vec![String::new()],
             lock_window_size: true,
-            autostart: false,
-            auto_check_updates: true,
+            notifications: true,
+            autostart: true,
+            auto_check_updates: false,
             language: "system".into(),
             theme: "system".into(),
+            panel_scale: 100,
+            panel_position: 0,
+            tray_animations: true,
+            tile_columns: 3,
+            history: vec![],
             layout: "list".into(),
             button_size: 40,
             button_icon_scale: DEFAULT_BUTTON_ICON_SCALE,
@@ -101,7 +119,9 @@ pub fn config_path() -> PathBuf {
 }
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"))
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
 }
 
 pub fn hostname() -> String {
@@ -129,6 +149,9 @@ pub fn normalize(mut cfg: Config) -> Config {
         cfg.layout = "list".into();
     }
     cfg.button_size = cfg.button_size.clamp(32, 80);
+    cfg.set_panel_scale(cfg.panel_scale);
+    cfg.set_tile_columns(cfg.tile_columns);
+    cfg.panel_position = cfg.panel_position.min(8);
     cfg.button_icon_scale = cfg.button_icon_scale.clamp(50, 200);
     cfg.tile_content_offset = cfg.tile_content_offset.clamp(-100, 100);
     cfg.notice_limit = cfg.notice_limit.min(11);
@@ -137,7 +160,10 @@ pub fn normalize(mut cfg: Config) -> Config {
     cfg.logo_size = cfg.logo_size.clamp(32, 256);
     align_buttons(&mut cfg);
     for icon in &mut cfg.icons {
-        if !crate::icons::BUTTON_ICONS.iter().any(|(kind, _)| *kind == icon.as_str()) {
+        if !crate::icons::BUTTON_ICONS
+            .iter()
+            .any(|(kind, _)| *kind == icon.as_str())
+        {
             icon.clear();
         }
     }
@@ -146,18 +172,24 @@ pub fn normalize(mut cfg: Config) -> Config {
         *label = trimmed.chars().take(80).collect();
     }
     cfg.language = cfg.language.trim().to_string();
-    if cfg.language.is_empty() { cfg.language = "system".into(); }
+    if cfg.language.is_empty() {
+        cfg.language = "system".into();
+    }
     cfg
 }
 
 pub fn button_icon_edge(cfg: &Config) -> f32 {
-    let button = cfg.button_size as f32;
+    let button = 40_f32;
     let (base, limit) = if cfg.layout == "tiles" {
         ((button * 2.05 * 0.32).max(16.0), button * 2.05 * 0.5)
     } else {
         (20.0_f32.min(button * 0.46), button - 12.0)
     };
     (base * cfg.button_icon_scale as f32 / 100.0).clamp(8.0, limit.max(8.0))
+}
+
+fn is_default_tile_offset(value: &i32) -> bool {
+    *value == DEFAULT_TILE_CONTENT_OFFSET
 }
 
 fn is_default_settings_width(value: &u32) -> bool {
@@ -198,27 +230,99 @@ pub fn move_button(cfg: &mut Config, from: usize, to: usize) -> bool {
 }
 
 pub fn record_window_size(cfg: &mut Config, width: u32, height: u32) -> bool {
-    if cfg.lock_window_size { return false; }
+    if cfg.lock_window_size {
+        return false;
+    }
     let size = (width.clamp(360, 2200), height.clamp(240, 1800));
-    if (cfg.settings_width, cfg.settings_height) == size { return false; }
+    if (cfg.settings_width, cfg.settings_height) == size {
+        return false;
+    }
     (cfg.settings_width, cfg.settings_height) = size;
     true
 }
 
-pub fn load_config(path: &Path) -> Config {
+pub fn load_config(path: &Path) -> std::io::Result<Config> {
     let raw = match fs::read_to_string(path) {
         Ok(raw) => raw,
-        Err(_) => return Config::default(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+        Err(e) => return Err(e),
     };
-    match serde_json::from_str::<Config>(&raw) {
-        Ok(cfg) => normalize(cfg),
-        Err(_) => {
-            let _ = fs::rename(path, path.with_file_name("config.json.bak"));
-            Config::default()
-        }
+    let value: serde_json::Value = serde_json::from_str(&raw)?;
+    let legacy = value.get("panel_scale").is_none();
+    // Old builds wrote -6 even when the user never adjusted the tiles.
+    let old_default = value.get("tile_content_offset").and_then(|v| v.as_i64()) == Some(-6);
+    let mut cfg: Config = serde_json::from_value(value)?;
+    if old_default {
+        cfg.tile_content_offset = DEFAULT_TILE_CONTENT_OFFSET;
     }
+    if legacy {
+        cfg.panel_scale = cfg.button_size.clamp(32, 80) * 100 / 40;
+    }
+    Ok(normalize(cfg))
+}
+pub fn desktop_config_dir() -> PathBuf {
+    let variable = if in_flatpak() {
+        "HOST_XDG_CONFIG_HOME"
+    } else {
+        "XDG_CONFIG_HOME"
+    };
+    std::env::var_os(variable)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home().join(".config"))
 }
 
+impl Config {
+    pub fn set_panel_scale(&mut self, percent: u32) {
+        self.panel_scale = (percent.clamp(75, 150) + 2) / 5 * 5;
+    }
+
+    pub fn set_tile_columns(&mut self, columns: u32) {
+        self.tile_columns = columns.clamp(3, 6);
+    }
+
+    pub fn tiles(&self) -> bool {
+        self.layout == "tiles"
+    }
+    pub fn reset_dev(&mut self) {
+        self.settings_width = DEFAULT_SETTINGS_WIDTH;
+        self.settings_height = DEFAULT_SETTINGS_HEIGHT;
+        self.logo_size = DEFAULT_LOGO_SIZE;
+        self.lock_window_size = true;
+        self.auto_check_updates = false;
+        self.button_icon_scale = DEFAULT_BUTTON_ICON_SCALE;
+        self.tile_content_offset = DEFAULT_TILE_CONTENT_OFFSET;
+    }
+    pub fn reset_appearance(&mut self) {
+        self.layout = "list".into();
+        self.theme = "system".into();
+        self.language = "system".into();
+        self.button_size = 40;
+        self.panel_scale = 100;
+        self.panel_position = 0;
+        self.tile_columns = 3;
+        self.tray_animations = true;
+        self.button_icon_scale = DEFAULT_BUTTON_ICON_SCALE;
+        self.tile_content_offset = DEFAULT_TILE_CONTENT_OFFSET;
+        self.set_history_count(3);
+        self.notices_hidden = false;
+    }
+    pub fn history_enabled(&self) -> bool {
+        self.notifications && self.notice_limit > 0
+    }
+
+    pub fn set_history_count(&mut self, count: u32) {
+        self.notice_limit = count.min(11);
+        let dropped = crate::notices::trim(&mut self.history, self.notice_limit as usize);
+        crate::notices::save(&self.history);
+        crate::notices::forget(&dropped);
+    }
+    #[cfg(test)]
+    pub fn record_notice(&mut self, message: String, at: i64) {
+        self.history
+            .push(crate::notices::Note::new("yoin".into(), message, at));
+    }
+}
 pub fn save_config(cfg: &Config, path: &Path) -> std::io::Result<()> {
     let saved = write_config(cfg, path);
     if let Err(error) = &saved {
@@ -233,9 +337,13 @@ fn write_config(cfg: &Config, path: &Path) -> std::io::Result<()> {
         let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
     }
     let payload = serde_json::to_string_pretty(&normalize(cfg.clone()))? + "\n";
-    let tmp = path.with_extension("json.tmp");
+    let tmp = path.with_extension(uuid::Uuid::new_v4().simple().to_string());
     {
-        let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
         file.write_all(payload.as_bytes())?;
     }
     fs::rename(&tmp, path)?;
@@ -243,52 +351,53 @@ fn write_config(cfg: &Config, path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn launch_args() -> Vec<String> {
-    if std::env::var_os("FLATPAK_ID").is_some() {
-        return vec!["flatpak".into(), "run".into(), "io.github.yrmuq.yoin".into()];
-    }
-    if let Ok(appimage) = std::env::var("APPIMAGE") {
-        if !appimage.is_empty() {
-            return vec![appimage];
-        }
-    }
-    std::env::current_exe().ok().map(|p| vec![p.display().to_string()]).unwrap_or_else(|| vec!["yoin".into()])
-}
-
-fn format_exec(args: &[String]) -> String {
-    args.iter()
-        .map(|arg| {
-            if arg.contains([' ', '\t', '"']) {
-                format!("\"{}\"", arg.replace('"', "\\\""))
-            } else {
-                arg.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 pub fn autostart_path() -> PathBuf {
-    home().join(".config").join("autostart").join(AUTOSTART_NAME)
+    desktop_config_dir().join("autostart/io.github.yrmuq.yoin.desktop")
 }
 
-pub fn apply_autostart(enabled: bool, path: &Path) -> std::io::Result<()> {
-    if !enabled {
-        if path.is_file() {
-            fs::remove_file(path)?;
+fn launch_command() -> std::io::Result<String> {
+    if in_flatpak() || std::env::var_os("FLATPAK_ID").is_some() {
+        return Ok("flatpak run io.github.yrmuq.yoin".into());
+    }
+    let exe = match std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
+        Some(path) => PathBuf::from(path),
+        None => std::env::current_exe()?,
+    };
+    let path = exe
+        .to_str()
+        .filter(|s| !s.contains(['\n', '\r']))
+        .ok_or_else(|| std::io::Error::other("Invalid executable path"))?;
+    let mut quoted = String::new();
+    for ch in path.chars() {
+        match ch {
+            '\\' => quoted.push_str(r"\\\\"),
+            '"' | '$' | '`' => {
+                quoted.push_str(r"\\");
+                quoted.push(ch);
+            }
+            '%' => quoted.push_str("%%"),
+            _ => quoted.push(ch),
         }
+    }
+    Ok(format!("\"{quoted}\""))
+}
+
+pub fn apply_autostart(enabled: bool, path: &std::path::Path) -> std::io::Result<()> {
+    if !enabled {
+        return match fs::remove_file(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
+    }
+    let command = launch_command()?;
+    let entry = format!("[Desktop Entry]\nType=Application\nName=yoin\nExec={command}\nIcon=io.github.yrmuq.yoin\nTerminal=false\nStartupNotify=false\nX-KDE-StartupNotify=false\nX-KDE-autostart-after=panel\n");
+    if fs::read_to_string(path).is_ok_and(|s| s == entry) {
         return Ok(());
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let text = format!(
-        "[Desktop Entry]\nType=Application\nName=yoin\nComment=Home Assistant buttons in the KDE tray\nExec={}\nIcon=yoin\nTerminal=false\nCategories=Utility;\nStartupNotify=false\nX-KDE-StartupNotify=false\nX-KDE-autostart-after=panel\nX-GNOME-Autostart-enabled=true\n",
-        format_exec(&launch_args())
-    );
-    fs::write(path, text)?;
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o644));
-    Ok(())
+    fs::write(path, entry)
 }
 
 #[cfg(test)]
@@ -296,23 +405,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn startup_defaults_on_and_respects_saved_choices() {
+        let mut cfg: Config = serde_json::from_str("{}").unwrap();
+        assert!(cfg.autostart && cfg.history_enabled());
+        cfg.autostart = false;
+        cfg.notifications = false;
+        let restored: Config = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert!(!restored.autostart && !restored.history_enabled());
+        let dir = std::env::temp_dir().join(format!("yoin-startup-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("yoin.desktop");
+        apply_autostart(true, &path).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("\nExec="));
+        apply_autostart(false, &path).unwrap();
+        assert!(!path.exists());
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn old_configs_gain_language_and_one_button() {
-        let cfg: Config = serde_json::from_str(r#"{"url":" http://ha ","token":"t","buttons":[],"theme":"nope"}"#).unwrap();
+        let cfg: Config = serde_json::from_str(
+            r#"{"url":" http://ha ","token":"t","buttons":[],"theme":"nope"}"#,
+        )
+        .unwrap();
         let cfg = normalize(cfg);
         assert_eq!(cfg.url, "http://ha");
         assert_eq!(cfg.buttons, vec![String::new()]);
         assert_eq!(cfg.theme, "system");
-        assert!(!cfg.autostart);
+        assert!(cfg.autostart && cfg.notifications);
         assert_eq!(cfg.layout, "list");
         assert_eq!(cfg.button_size, 40);
         assert_eq!(cfg.button_icon_scale, 140);
-        assert_eq!(cfg.tile_content_offset, -6);
+        assert_eq!(cfg.tile_content_offset, -2);
         assert!(!cfg.notices_hidden);
         assert_eq!(cfg.notice_limit, 3);
         assert_eq!(cfg.labels, vec![String::new()]);
-        assert_eq!((cfg.settings_width, cfg.settings_height, cfg.logo_size), (600, 630, 100));
+        assert_eq!(
+            (cfg.settings_width, cfg.settings_height, cfg.logo_size),
+            (600, 650, 100)
+        );
         assert!(cfg.lock_window_size);
-        assert!(cfg.auto_check_updates);
+        assert!(!cfg.auto_check_updates && cfg.tray_animations);
         assert_eq!(cfg.icons, vec![String::new()]);
     }
 
@@ -339,23 +472,34 @@ mod tests {
         assert_eq!(cfg.labels, ["Lamp", "Plug", "Away"]);
         assert!(!move_button(&mut cfg, usize::MAX, 0));
         assert!(!move_button(&mut cfg, 0, 3));
-        let restored = normalize(serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap());
+        let restored =
+            normalize(serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap());
         assert_eq!(restored, cfg);
     }
 
     #[test]
     fn icon_choices_and_window_lock_survive_config_updates() {
-        let mut cfg = normalize(serde_json::from_str(r#"{"buttons":["light.a","switch.b"],"icons":["../../other.svg","fan","unused"]}"#).unwrap());
+        let mut cfg = normalize(
+            serde_json::from_str(
+                r#"{"buttons":["light.a","switch.b"],"icons":["../../other.svg","fan","unused"]}"#,
+            )
+            .unwrap(),
+        );
         assert_eq!(cfg.icons, ["", "fan"]);
         assert!(!record_window_size(&mut cfg, 800, 700));
         cfg.lock_window_size = false;
-        cfg.auto_check_updates = false;
+        cfg.auto_check_updates = true;
+        cfg.tray_animations = false;
         assert!(record_window_size(&mut cfg, 800, 700));
         assert!(!record_window_size(&mut cfg, 800, 700));
-        let restored = normalize(serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap());
-        assert_eq!((restored.settings_width, restored.settings_height), (800, 700));
+        let restored =
+            normalize(serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap());
+        assert_eq!(
+            (restored.settings_width, restored.settings_height),
+            (800, 700)
+        );
         assert!(!restored.lock_window_size);
-        assert!(!restored.auto_check_updates);
+        assert!(restored.auto_check_updates && !restored.tray_animations);
     }
 
     #[test]
@@ -370,20 +514,54 @@ mod tests {
         cfg.button_size = 32;
         cfg = normalize(cfg);
         assert_eq!(cfg.button_icon_scale, 200);
-        assert!(button_icon_edge(&cfg) <= 32.8);
+        assert!(button_icon_edge(&cfg) <= 41.0);
         cfg.layout = "list".into();
-        assert!(button_icon_edge(&cfg) <= 20.0);
+        assert!(button_icon_edge(&cfg) <= 28.0);
+    }
+
+    #[test]
+    fn old_tile_default_changes_once_and_manual_offsets_survive_restart() {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
+        for (old, expected) in [(-6, -2), (-4, -4), (0, 0), (6, 6)] {
+            fs::write(&path, format!(r#"{{"tile_content_offset":{old}}}"#)).unwrap();
+            let mut cfg = load_config(&path).unwrap();
+            assert_eq!(cfg.tile_content_offset, expected);
+            save_config(&cfg, &path).unwrap();
+            assert_eq!(load_config(&path).unwrap().tile_content_offset, expected);
+            cfg.tile_content_offset = -6;
+            save_config(&cfg, &path).unwrap();
+            assert_eq!(load_config(&path).unwrap().tile_content_offset, -6);
+        }
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn tile_content_offset_keeps_its_direction_when_saved() {
         for offset in [-18, 0, 14] {
-            let cfg = normalize(Config { tile_content_offset: offset, ..Default::default() });
-            let restored: Config = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+            let cfg = normalize(Config {
+                tile_content_offset: offset,
+                ..Default::default()
+            });
+            let restored: Config =
+                serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
             assert_eq!(restored.tile_content_offset, offset);
         }
-        assert_eq!(normalize(Config { tile_content_offset: -999, ..Default::default() }).tile_content_offset, -100);
-        assert_eq!(normalize(Config { tile_content_offset: 999, ..Default::default() }).tile_content_offset, 100);
+        assert_eq!(
+            normalize(Config {
+                tile_content_offset: -999,
+                ..Default::default()
+            })
+            .tile_content_offset,
+            -100
+        );
+        assert_eq!(
+            normalize(Config {
+                tile_content_offset: 999,
+                ..Default::default()
+            })
+            .tile_content_offset,
+            100
+        );
     }
 
     #[test]
@@ -402,19 +580,48 @@ mod tests {
         assert!(!json.contains("settings_height"));
         assert!(!json.contains("logo_size"));
         assert!(!json.contains("dev_tab"));
-        let mut cfg = Config::default();
-        cfg.settings_width = 700;
-        cfg.dev_tab = true;
+        let cfg = Config {
+            settings_width: 700,
+            dev_tab: true,
+            ..Default::default()
+        };
         let json = serde_json::to_string(&normalize(cfg)).unwrap();
         assert!(json.contains("\"settings_width\":700"));
         assert!(json.contains("\"dev_tab\":true"));
-        let cfg: Config = serde_json::from_str(
-            r#"{"settings_width":10,"settings_height":5000,"logo_size":1}"#,
-        )
-        .unwrap();
+        let cfg: Config =
+            serde_json::from_str(r#"{"settings_width":10,"settings_height":5000,"logo_size":1}"#)
+                .unwrap();
         let cfg = normalize(cfg);
         assert_eq!(cfg.settings_width, 360);
         assert_eq!(cfg.settings_height, 1800);
         assert_eq!(cfg.logo_size, 32);
+    }
+    #[test]
+    fn legacy_identity_and_choices_survive_restart_and_failed_reads() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.json");
+        fs::write(&path,r#"{"url":"http://ha.local:8123","device_id":"test","device_name":"Home","webhook_id":"registration","token":"fixture","buttons":["light.test"],"labels":["Lamp"],"icons":["light"],"layout":"tiles","button_size":50,"settings_height":704}"#).unwrap();
+        let before = load_config(&path).unwrap();
+        assert_eq!(before.panel_scale, 125);
+        assert!(before.tiles());
+        save_config(&before, &path).unwrap();
+        let after = load_config(&path).unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(after.token, "fixture");
+        assert_eq!(after.device_id, "test");
+        assert_eq!(after.webhook_id, "registration");
+        assert_eq!(after.labels, ["Lamp"]);
+        assert_eq!(after.icons, ["light"]);
+        assert_eq!(after.buttons, ["light.test"]);
+        assert_eq!(after.settings_height, 704);
+        assert_eq!(after.panel_scale, 125);
+        fs::write(&path, b"{").unwrap();
+        assert!(load_config(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{");
+        fs::remove_dir_all(dir).unwrap();
     }
 }

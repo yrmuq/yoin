@@ -1,7 +1,0 @@
-#!/bin/sh
-# Copyright (C) 2026 yrmuq
-# SPDX-License-Identifier: GPL-3.0-or-later
-set -eu
-export YOIN_ASSETS="${YOIN_ASSETS:-/app/share/yoin/assets}"
-export YOIN_LANGUAGES="${YOIN_LANGUAGES:-/app/share/yoin/languages}"
-exec /app/bin/yoin-bin "$@"

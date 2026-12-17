@@ -7,3 +7,9 @@ squashfs-root/
 .venv/
 /target
 *.AppImage
+/work/
+/vendor/
+/cargo/
+/flatpak-build/
+/flatpak-repo/
+/.flatpak-builder/

@@ -1,59 +1,54 @@
-// Copyright (C) 2026 yrmuq
-// SPDX-License-Identifier: GPL-3.0-or-later
-
-use std::sync::{Arc, Mutex};
-
-use tokio::sync::mpsc;
-
-#[derive(Clone)]
-pub struct TrayView {
-    pub settings: String,
-    pub quit: String,
-    pub icon: Vec<ksni::Icon>,
+use crate::Message;
+use tokio::sync::mpsc::UnboundedSender;
+pub struct Tray {
+    pub sender: UnboundedSender<Message>,
+    pub icons: Vec<ksni::Icon>,
+    pub summary: String,
+    pub labels: [String; 2],
 }
 
-pub enum TrayCmd {
-    Toggle,
-    Settings,
-}
-
-pub struct YoinTray {
-    pub view: Arc<Mutex<TrayView>>,
-    pub tx: mpsc::UnboundedSender<TrayCmd>,
-}
-
-impl ksni::Tray for YoinTray {
+impl ksni::Tray for Tray {
     fn id(&self) -> String {
         "yoin".into()
     }
     fn title(&self) -> String {
         "yoin".into()
     }
+    fn category(&self) -> ksni::Category {
+        ksni::Category::ApplicationStatus
+    }
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        self.view.lock().map(|view| view.icon.clone()).unwrap_or_default()
+        self.icons.clone()
+    }
+    fn tool_tip(&self) -> ksni::ToolTip {
+        ksni::ToolTip {
+            title: "yoin".into(),
+            description: self.summary.clone(),
+            ..Default::default()
+        }
+    }
+    fn activate(&mut self, x: i32, y: i32) {
+        let _ = self.sender.send(Message::Toggle(
+            Some((x, y)),
+            ksni::current_xdg_activation_token(),
+        ));
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        let view = self.view.lock().ok();
-        let settings = view.as_ref().map(|v| v.settings.clone()).unwrap_or_else(|| "Settings".into());
-        let quit = view.as_ref().map(|v| v.quit.clone()).unwrap_or_else(|| "Quit".into());
-        vec![
+        [
+            (self.labels[0].clone(), Message::Settings),
+            (self.labels[1].clone(), Message::Quit),
+        ]
+        .into_iter()
+        .map(|(label, command)| {
             ksni::menu::StandardItem {
-                label: settings,
-                activate: Box::new(|this: &mut Self| {
-                    let _ = this.tx.send(TrayCmd::Settings);
+                label,
+                activate: Box::new(move |this: &mut Self| {
+                    let _ = this.sender.send(command.clone());
                 }),
                 ..Default::default()
             }
-            .into(),
-            ksni::menu::StandardItem {
-                label: quit,
-                activate: Box::new(|_: &mut Self| std::process::exit(0)),
-                ..Default::default()
-            }
-            .into(),
-        ]
-    }
-    fn activate(&mut self, _x: i32, _y: i32) {
-        let _ = self.tx.send(TrayCmd::Toggle);
+            .into()
+        })
+        .collect()
     }
 }

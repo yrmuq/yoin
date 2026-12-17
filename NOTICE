@@ -15,15 +15,13 @@ the Home Assistant Companion app, and it is not part of the Open Home
 Foundation. Those names are used only to say what yoin talks to.
 Do not use the Home Assistant logo as the logo of yoin.
 
-An AppImage built by packaging/appimage/build.sh is a Rust binary. The tray
-(ksni) and the windows (slint, FemtoVG) are linked into it. Qt, PySide, and
-CPython are not in this image.
+Yoin adapts the panel, settings and packaging of Shinpi 1.0.1,
+copyright (C) 2026 yrmuq, GPL-3.0-or-later.
+https://github.com/yrmuq/shinpi
 
-Shared libraries copied next to the binary are listed in LIBS.txt. They
-keep their own licenses. Typical names are fontconfig and freetype. glibc
-is not bundled. Wayland, xkbcommon, libGL, libEGL, and the GPU driver are
-not bundled either: the host provides them, so the window can composite
-transparent corners.
-
-Dependencies added later must be listed in this file, with their
-copyright and license, before a release.
+KDE Breeze contributors retain copyright in the bundled icons.
+See ui/icons/COPYING and the individual SVG headers.
+The fallback home and token visibility icons are original Yoin artwork under GPL-3.0-or-later.
+The third_party directory contains the patched iced_winit (MIT), iced_tiny_skia (MIT) and
+softbuffer (MIT OR Apache-2.0) sources with their license files.
+See README.md and packaging/appimage/BUNDLED.txt for the linked libraries.
