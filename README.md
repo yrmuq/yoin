@@ -103,19 +103,6 @@ Install the `x86_64` stable branch with `Yoin.flatpakref` from the stable releas
 
 Packages are distributed through GitHub Releases. `yoin` is not listed on Flathub. Open `Yoin.flatpakref` in your software manager to install it. Subsequent updates use `flatpak update` or a compatible desktop software manager. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed Flatpak applications. The standalone `.flatpak` bundle is an additional installation option. Prefer `.flatpakref` to configure the signed update remote.
 
-For existing user installations from 0.21.0 or earlier, import the new signing key once to keep your settings and resume updates. This also sets the current repository address. For a system installation, replace `--user` with `--system`.
-
-```sh
-(
-  set -e
-  key=$(mktemp)
-  trap 'rm -f -- "$key"' EXIT
-  curl -fsSL https://yrmuq.github.io/yoin/yoin.gpg -o "$key"
-  echo "3bfbccf12af327f39d352bd8e7907fab653ecb02f6266fcdd214545683e5d0ae  $key" | sha256sum -c -
-  flatpak remote-modify --user --url=https://yrmuq.github.io/yoin/ --gpg-import="$key" yoin
-  flatpak update --user io.github.yrmuq.yoin
-)
-```
 
 ---
 
