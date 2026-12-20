@@ -17,7 +17,7 @@
 ---
 
 > [!WARNING]
-> Yoin is an independent project. It uses Home Assistant's local API and adapts the tray and window code from [Shinpi](https://github.com/yrmuq/shinpi). It has no affiliation with the Open Home Foundation.
+> Yoin is an independent project. It uses Home Assistant's local API. It has no affiliation with the Open Home Foundation.
 
 ---
 
@@ -113,7 +113,6 @@ Packages are distributed through GitHub Releases. `yoin` is not listed on Flathu
 | Component | Upstream | License | Integration Details |
 | --- | --- | --- | --- |
 | Breeze icons | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later` | Bundled SVG icons for buttons and controls. |
-| Shinpi | [yrmuq/shinpi](https://github.com/yrmuq/shinpi) | `GPL-3.0-or-later` | Tray layout, themes and window lifecycle. |
 | `iced` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Interface and window management. |
 | `iced_tiny_skia` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Text clipping in scrollable menus. |
 | `iced_winit` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Synchronous window resizing on Wayland. |
