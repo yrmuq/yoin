@@ -9,6 +9,8 @@
 - `src/config.rs` handles migration, private JSON settings, autostart and button ordering.
 - `src/connection.rs` routes client events and manages connection settings and refresh animation timing. `src/client.rs` uses reqwest and tokio-tungstenite for registration, subscriptions, connection checks, reconnects and actions. `src/ha.rs` maps Home Assistant entities, service calls and push payloads.
 - `src/notices.rs` stores history and attachments. `src/notify.rs` retrieves pictures and sends desktop notifications with zbus.
-- `src/about.rs` reads attribution from README and counts Dev gestures. `src/updates.rs` checks GitHub Latest and opens links through the desktop portal.
-- `.github/project.yml`, workflow callers and `renovate.json` select the shared desktop profile, dependency policy and distribution workflows.
+- `src/about.rs` reads attribution from README and counts Dev gestures. `src/updates.rs` compares the stable base with GitHub Latest and opens links through the desktop portal.
+- `.github/project.yml`, workflow callers and `renovate.json` select the shared desktop profile, numbered drafts, dependency policy and distribution workflows.
 - `packaging/check.sh` runs local checks. `packaging/appimage/` and `packaging/flatpak/` build the desktop packages. `packaging/tests/` verifies native sessions, Plasma, live theme changes and Gear Lever updates.
+- `packaging/flatpak/io.github.yrmuq.yoin.metainfo.xml` — Flatpak release history updated by the shared version writer.
+- `assets/screenshot-dark.webp` and `assets/screenshot-light.webp` — matching settings screenshots for the README.

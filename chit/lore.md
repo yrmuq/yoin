@@ -1,10 +1,10 @@
-# lore
-
 ## Protected Areas
 
 - Keep the native Plasma tray on `ksni` with `iced` and `iced_exwlshell` windows. Avoid Qt and browser engines so the app remains a standalone AppImage and Flatpak.
 
 ## Required Behavior
+
+- Compare development builds against their stable base so the same stable version never appears as an update.
 
 - Default to tray animations and manual update checks. Preserve explicitly saved values.
 
