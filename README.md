@@ -12,18 +12,18 @@
 ---
 
 > [!NOTE]
-> `yoin` is in active development. Behavior can change, bugs may occur, and saved settings may become outdated. Use **Reset** in General to restore the default settings.
+> Yoin is in active development and may contain bugs. Saved settings can become outdated. Use `Reset` in General to restore appearance defaults.
 
 ---
 
 > [!WARNING]
-> Yoin is an independent project. It uses Home Assistant's local API. It has no affiliation with the Open Home Foundation.
+> Yoin uses the local Home Assistant API independently of the Open Home Foundation. This project includes modified copies of `iced_tiny_skia`, `iced_winit` and `softbuffer`. When redistributing them, keep the applicable [license and copyright notices](third_party/).
 
 ---
 
 Yoin puts Home Assistant controls and local push notifications in the KDE Plasma tray. The Rust client keeps its WebSocket connection open while the native `iced` windows are closed.
 
-<p align="center"><img src="assets/screenshot.webp" alt="screenshot" width="59%"></p>
+<table align="center"><tr><td align="center"><img src="assets/screenshot-dark.webp" alt="Dark Theme"><br>Dark Theme</td><td align="center"><img src="assets/screenshot-light.webp" alt="Light Theme"><br>Light Theme</td></tr></table>
 
 ---
 
@@ -85,9 +85,11 @@ A notification uses the device name from Settings. `Fedora` is `notify.mobile_ap
 
 ### Release Scheme
 
-Breaking changes raise the major version. New features raise the minor version. Fixes and eligible weekly dependency or security updates raise the patch version. Each stable release provides a combined `SHA256SUMS` manifest.
+Breaking changes raise the major version. Backward-compatible features raise the minor version. Fixes and eligible weekly dependency or security updates raise the patch version. Each stable release includes a combined `SHA256SUMS` manifest.
 
-Download the [latest stable release](https://github.com/yrmuq/yoin/releases/latest) or browse [all releases](https://github.com/yrmuq/yoin/releases). Development builds are kept in a private draft.
+Download the [latest stable release](https://github.com/yrmuq/yoin/releases/latest) or browse [all releases](https://github.com/yrmuq/yoin/releases).
+
+Private development drafts use `X.Y.Z-dev.N`. Both formats share the same build number. Update checks compare `X.Y.Z` with the latest stable release.
 
 ### AppImage
 
@@ -99,10 +101,9 @@ Import only `Yoin-x86_64.AppImage` into [Gear Lever](https://flathub.org/apps/it
 
 ### Flatpak
 
-Install the `x86_64` stable branch with `Yoin.flatpakref` from the stable release. It uses the signed repository at [yrmuq.github.io/yoin](https://yrmuq.github.io/yoin/). `arm64` packages are not built. Test bundles use a separate branch.
+Install the `x86_64` stable branch with [Yoin.flatpakref](https://github.com/yrmuq/yoin/releases/latest/download/Yoin.flatpakref) from GitHub Releases. It uses the signed repository at [yrmuq.github.io/yoin](https://yrmuq.github.io/yoin/). `arm64` packages are not built. Test bundles use a separate branch.
 
 Packages are distributed through GitHub Releases. `yoin` is not listed on Flathub. Open `Yoin.flatpakref` in your software manager to install it. Subsequent updates use `flatpak update` or a compatible desktop software manager. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed Flatpak applications. The standalone `.flatpak` bundle is an additional installation option. Prefer `.flatpakref` to configure the signed update remote.
-
 
 ---
 

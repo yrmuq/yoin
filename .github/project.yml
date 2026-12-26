@@ -4,8 +4,8 @@ id: io.github.yrmuq.yoin
 ecosystem: cargo
 architectures: [x86_64]
 formats: [appimage, flatpak]
-versions: [VERSION, Cargo.toml, Cargo.lock]
-inputs: [Cargo.toml, Cargo.lock, packaging/flatpak/io.github.yrmuq.yoin.json]
+versions: [VERSION, Cargo.toml, Cargo.lock, packaging/flatpak/io.github.yrmuq.yoin.metainfo.xml]
+inputs: [Cargo.toml, Cargo.lock, packaging/flatpak/io.github.yrmuq.yoin.json, packaging/flatpak/io.github.yrmuq.yoin.metainfo.xml]
 commands:
   check: sh packaging/check.sh
   appimage: sh packaging/appimage/build.sh && sh packaging/appimage/check.sh
@@ -13,6 +13,7 @@ commands:
   test: sh packaging/tests/native-flatpak.sh "$CHANNEL"
   upgrade: sh packaging/flatpak/check.sh
 desktop:
+  numbered_dev: true
   title: yoin-buttons
   manifest: packaging/flatpak/io.github.yrmuq.yoin.json
   remote: yoin
