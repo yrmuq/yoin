@@ -458,10 +458,6 @@ pub fn asset_path(name: &str) -> PathBuf {
             return path;
         }
     }
-    let local = PathBuf::from("assets").join(name);
-    if local.is_file() {
-        return local;
-    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             for candidate in [
@@ -474,7 +470,9 @@ pub fn asset_path(name: &str) -> PathBuf {
             }
         }
     }
-    PathBuf::from("assets").join(name)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src/assets")
+        .join(name)
 }
 
 pub fn load_tray_icon(path: &Path) -> Option<ksni::Icon> {

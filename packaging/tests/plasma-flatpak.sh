@@ -1,7 +1,11 @@
 #!/bin/sh
 set -eu
 
-app=io.github.yrmuq.yoin
+app=${1:-io.github.yrmuq.yoin}
+slug=yoin
+if [ "$app" = io.github.yrmuq.yoin.Devel ]; then slug=yoin-dev; fi
+panel=yoin-buttons
+if [ "$slug" = yoin-dev ]; then panel=$panel-dev; fi
 probe=$(mktemp -d "$HOME/.yoin-plasma-test.XXXXXX")
 kwin_pid=
 shell_pid=
@@ -59,11 +63,11 @@ flatpak run --command=sh "$app" -c '
     grep -H "^Theme=" "${HOST_XDG_CONFIG_HOME:-$HOME/.config}/kdeglobals" /run/host/share/icons/Papirus/index.theme || true
     test -r /run/host/share/icons/Papirus/index.theme
 '
-flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --command=sh "$app" -ec '
+flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --env=PROFILE_SLUG="$slug" --command=sh "$app" -ec '
     XDG_CONFIG_HOME=$(mktemp -d)
-    export XDG_CONFIG_HOME
-    mkdir "$XDG_CONFIG_HOME/yoin"
-    echo "{\"tray_animations\":false}" > "$XDG_CONFIG_HOME/yoin/config.json"
+    export XDG_CONFIG_HOME XDG_STATE_HOME="$XDG_CONFIG_HOME" XDG_DATA_HOME="$XDG_CONFIG_HOME"
+    mkdir "$XDG_CONFIG_HOME/$PROFILE_SLUG"
+    echo "{\"tray_animations\":false}" > "$XDG_CONFIG_HOME/$PROFILE_SLUG/config.json"
     exec yoin --background
 ' > "$probe/app.log" 2>&1 &
 app_pid=$!
@@ -73,7 +77,7 @@ find_item() {
         service=${item%%/*}
         object=/${item#*/}
         if dbus --dest "$service" --object-path "$object" \
-            --method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierItem Id 2>/dev/null | grep -q "'yoin'"; then
+            --method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierItem Id 2>/dev/null | grep -q "'$slug'"; then
             return 0
         fi
     done
@@ -92,7 +96,7 @@ rendered() {
         grep -Eq 'wl_surface[^.]*\.attach\(wl_buffer' "$probe/$1"
 }
 activate
-wait_for 'layer-shell popup' grep -Eq 'zwlr_layer_shell_v1.*get_layer_surface.*yoin-buttons' "$probe/app.log"
+wait_for 'layer-shell popup' grep -Eq "zwlr_layer_shell_v1.*get_layer_surface.*\"$panel\"" "$probe/app.log"
 wait_for 'non-animated panel' rendered app.log
 grep -Eq 'zwlr_layer_surface_v1.*\.set_margin\([0-9]+, [0-9]+, 0, ' "$probe/app.log"
 sleep 0.5
@@ -102,12 +106,12 @@ sleep 0.5
 offset=$(wc -l < "$probe/app.log")
 reopened() {
     tail -n "+$((offset + 1))" "$probe/app.log" > "$probe/reopened.log"
-    grep -Eq 'get_layer_surface.*yoin-buttons' "$probe/reopened.log" && rendered reopened.log
+    grep -Eq "get_layer_surface.*\"$panel\"" "$probe/reopened.log" && rendered reopened.log
 }
 activate
 wait_for 'tray panel reopen' reopened
 kill -0 "$app_pid"
-test "$(grep -c 'get_layer_surface.*yoin-buttons' "$probe/app.log")" -eq 2
+test "$(grep -c "get_layer_surface.*\"$panel\"" "$probe/app.log")" -eq 2
 if grep -Eq 'xdg_surface.*\.get_toplevel\(' "$probe/app.log"; then
     echo "Tray activation created a regular window" >&2
     exit 1
@@ -119,12 +123,12 @@ if grep -Eq 'wl_region.*\.add\(0, 365, 300, 1\)' "$probe/app.log"; then
 fi
 
 # Verify the default animation with notification history in a fresh sandbox.
-flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --command=sh "$app" -ec '
+flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --env=PROFILE_SLUG="$slug" --command=sh "$app" -ec '
     XDG_CONFIG_HOME=$(mktemp -d)
-    export XDG_CONFIG_HOME
-    mkdir "$XDG_CONFIG_HOME/yoin"
+    export XDG_CONFIG_HOME XDG_STATE_HOME="$XDG_CONFIG_HOME" XDG_DATA_HOME="$XDG_CONFIG_HOME"
+    mkdir "$XDG_CONFIG_HOME/$PROFILE_SLUG"
     export XDG_STATE_HOME="$XDG_CONFIG_HOME"
-    echo "[{\"message\":\"Test\",\"at\":1,\"title\":\"Home Assistant\",\"image\":\"\"}]" > "$XDG_CONFIG_HOME/yoin/notices.json"
+    echo "[{\"message\":\"Test\",\"at\":1,\"title\":\"Home Assistant\",\"image\":\"\"}]" > "$XDG_CONFIG_HOME/$PROFILE_SLUG/notices.json"
     exec yoin --window
 ' > "$probe/animated.log" 2>&1 &
 animated_pid=$!

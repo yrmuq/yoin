@@ -12,17 +12,24 @@ from dbus_next.service import ServiceInterface, method, signal
 from PIL import ImageGrab
 
 APPEARANCE = "org.freedesktop.appearance"
+WINDOW = "org.kde.kdeglobals.Colors:Window"
 
 
 class Settings(ServiceInterface):
     scheme = 2
+    gray = 240
 
     @method()
     def ReadAll(self, namespaces: 'as') -> 'a{sa{sv}}':
-        return {APPEARANCE: {"color-scheme": Variant("u", self.scheme)}}
+        return {
+            APPEARANCE: {"color-scheme": Variant("u", self.scheme)},
+            WINDOW: {"BackgroundNormal": Variant("s", f"{self.gray},{self.gray},{self.gray}")},
+        }
 
     @signal()
-    def SettingChanged(self) -> 'ssv':
+    def SettingChanged(self, group) -> 'ssv':
+        if group == WINDOW:
+            return [WINDOW, 'BackgroundNormal', Variant('s', f'{self.gray},{self.gray},{self.gray}')]
         return [APPEARANCE, "color-scheme", Variant("u", self.scheme)]
 
 
@@ -51,11 +58,15 @@ async def main():
         obj = bus.get_proxy_object(name, path, await bus.introspect(name, path))
         item = obj.get_interface("org.kde.StatusNotifierItem")
 
-        async def verify(dark, visible):
+        async def verify(dark, visible, gray=None):
             scheme = 1 if dark else 2
             if settings.scheme != scheme:
                 settings.scheme = scheme
-                settings.SettingChanged()
+                settings.gray = 32 if dark else 240
+                settings.SettingChanged(APPEARANCE)
+            if gray is not None:
+                settings.gray = gray
+                settings.SettingChanged(WINDOW)
             ink = bytes.fromhex("ffeceff3" if dark else "ff2a2e35")
             for _ in range(50):
                 await asyncio.sleep(.1)
@@ -64,7 +75,7 @@ async def main():
                     continue
                 if visible:
                     image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
-                    background = (32, 35, 38) if dark else (239, 240, 241)
+                    background = (settings.gray,) * 3
                     if not any(rgb == background and n >= 1000 for n, rgb in image.getcolors(100000)):
                         continue
                 print(f"Verified dark={dark}, panel open={visible}")
@@ -75,7 +86,9 @@ async def main():
         await verify(True, False)
         await item.call_activate(900, 600)
         await verify(True, True)
+        await verify(True, True, 47)
         await verify(False, True)
+        await verify(False, True, 235)
         await verify(True, True)
         await asyncio.sleep(2.2)
         await verify(True, True)

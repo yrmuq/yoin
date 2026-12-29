@@ -38,6 +38,8 @@ pub struct Config {
     pub tile_columns: u32,
     #[serde(skip)]
     pub history: Vec<crate::notices::Note>,
+    #[serde(skip)]
+    pub history_blocked: bool,
     pub layout: String,
     #[serde(skip_serializing)]
     pub button_size: u32,
@@ -82,6 +84,7 @@ impl Default for Config {
             tray_animations: true,
             tile_columns: 3,
             history: vec![],
+            history_blocked: false,
             layout: "list".into(),
             button_size: 40,
             button_icon_scale: DEFAULT_BUTTON_ICON_SCALE,
@@ -104,14 +107,14 @@ pub fn config_dir() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join(".config"));
-    base.join("yoin")
+    base.join(crate::channel::SLUG)
 }
 
 pub fn state_dir() -> PathBuf {
     let base = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join(".local").join("state"));
-    base.join("yoin")
+    base.join(crate::channel::SLUG)
 }
 
 pub fn config_path() -> PathBuf {
@@ -129,7 +132,7 @@ pub fn hostname() -> String {
         .ok()
         .and_then(|text| text.split('.').next().map(|s| s.trim().to_string()))
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "yoin".into())
+        .unwrap_or_else(|| crate::channel::NAME.into())
 }
 
 pub fn normalize(mut cfg: Config) -> Config {
@@ -153,7 +156,7 @@ pub fn normalize(mut cfg: Config) -> Config {
     cfg.set_tile_columns(cfg.tile_columns);
     cfg.panel_position = cfg.panel_position.min(8);
     cfg.button_icon_scale = cfg.button_icon_scale.clamp(50, 200);
-    cfg.tile_content_offset = cfg.tile_content_offset.clamp(-100, 100);
+    cfg.tile_content_offset = cfg.tile_content_offset.clamp(-14, 14);
     cfg.notice_limit = cfg.notice_limit.min(11);
     cfg.settings_width = cfg.settings_width.clamp(360, 2200);
     cfg.settings_height = cfg.settings_height.clamp(240, 1800);
@@ -244,14 +247,20 @@ pub fn record_window_size(cfg: &mut Config, width: u32, height: u32) -> bool {
 pub fn load_config(path: &Path) -> std::io::Result<Config> {
     let raw = match fs::read_to_string(path) {
         Ok(raw) => raw,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => {
+            return Ok(Config::default())
+        }
         Err(e) => return Err(e),
     };
     let value: serde_json::Value = serde_json::from_str(&raw)?;
+    if !value.is_object() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
     let legacy = value.get("panel_scale").is_none();
     // Old builds wrote -6 even when the user never adjusted the tiles.
     let old_default = value.get("tile_content_offset").and_then(|v| v.as_i64()) == Some(-6);
-    let mut cfg: Config = serde_json::from_value(value)?;
+    // Reading the source directly also rejects repeated account fields.
+    let mut cfg: Config = serde_json::from_str(&raw)?;
     if old_default {
         cfg.tile_content_offset = DEFAULT_TILE_CONTENT_OFFSET;
     }
@@ -304,23 +313,42 @@ impl Config {
         self.tray_animations = true;
         self.button_icon_scale = DEFAULT_BUTTON_ICON_SCALE;
         self.tile_content_offset = DEFAULT_TILE_CONTENT_OFFSET;
-        self.set_history_count(3);
         self.notices_hidden = false;
     }
     pub fn history_enabled(&self) -> bool {
         self.notifications && self.notice_limit > 0
     }
 
-    pub fn set_history_count(&mut self, count: u32) {
-        self.notice_limit = count.min(11);
-        let dropped = crate::notices::trim(&mut self.history, self.notice_limit as usize);
-        crate::notices::save(&self.history);
+    pub fn change_history(
+        &mut self,
+        update: impl FnOnce(&mut Vec<crate::notices::Note>) -> Vec<String>,
+    ) -> std::io::Result<()> {
+        if self.history_blocked {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidData));
+        }
+        let mut next = self.history.clone();
+        let dropped = update(&mut next);
+        crate::notices::save(&next)?;
+        self.history = next;
         crate::notices::forget(&dropped);
+        Ok(())
+    }
+
+    pub fn set_history_count(&mut self, count: u32) -> std::io::Result<()> {
+        let count = count.min(11);
+        if self.history.len() > count as usize {
+            self.change_history(|notes| crate::notices::trim(notes, count as usize))?;
+        }
+        self.notice_limit = count;
+        Ok(())
     }
     #[cfg(test)]
     pub fn record_notice(&mut self, message: String, at: i64) {
-        self.history
-            .push(crate::notices::Note::new("yoin".into(), message, at));
+        self.history.push(crate::notices::Note::new(
+            crate::channel::NAME.into(),
+            message,
+            at,
+        ));
     }
 }
 pub fn save_config(cfg: &Config, path: &Path) -> std::io::Result<()> {
@@ -334,30 +362,52 @@ pub fn save_config(cfg: &Config, path: &Path) -> std::io::Result<()> {
 fn write_config(cfg: &Config, path: &Path) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
-        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        if parent == config_dir() {
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+        }
     }
     let payload = serde_json::to_string_pretty(&normalize(cfg.clone()))? + "\n";
     let tmp = path.with_extension(uuid::Uuid::new_v4().simple().to_string());
-    {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let result = (|| {
         file.write_all(payload.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
     }
-    fs::rename(&tmp, path)?;
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-    Ok(())
+    result
 }
 
 pub fn autostart_path() -> PathBuf {
-    desktop_config_dir().join("autostart/io.github.yrmuq.yoin.desktop")
+    package_entry(&desktop_config_dir().join("autostart"), in_flatpak())
+}
+
+fn package_entry(folder: &Path, flatpak: bool) -> PathBuf {
+    let id = crate::channel::ID;
+    let legacy = folder.join(format!("{id}.desktop"));
+    if let Ok(entry) = fs::read_to_string(&legacy) {
+        let owned = entry.lines().any(|line| line == format!("Icon={id}"));
+        let same = entry
+            .lines()
+            .find_map(|line| line.strip_prefix("Exec="))
+            .is_some_and(|command| command.starts_with("flatpak run ") == flatpak);
+        if owned && same {
+            return legacy;
+        }
+    }
+    let package = if flatpak { "flatpak" } else { "appimage" };
+    folder.join(format!("{id}-{package}.desktop"))
 }
 
 fn launch_command() -> std::io::Result<String> {
     if in_flatpak() || std::env::var_os("FLATPAK_ID").is_some() {
-        return Ok("flatpak run io.github.yrmuq.yoin".into());
+        return Ok(format!("flatpak run {}", crate::channel::ID));
     }
     let exe = match std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
         Some(path) => PathBuf::from(path),
@@ -382,27 +432,125 @@ fn launch_command() -> std::io::Result<String> {
     Ok(format!("\"{quoted}\""))
 }
 
-pub fn apply_autostart(enabled: bool, path: &std::path::Path) -> std::io::Result<()> {
+pub fn apply_autostart(enabled: bool, path: &Path) -> std::io::Result<()> {
+    write_autostart(enabled, path, true, &launch_command()?).map(|_| ())
+}
+
+pub fn restore_autostart() -> std::io::Result<bool> {
+    write_autostart(true, &autostart_path(), false, &launch_command()?)
+}
+
+fn write_autostart(
+    enabled: bool,
+    path: &Path,
+    explicit: bool,
+    command: &str,
+) -> std::io::Result<bool> {
+    if path.is_symlink() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let old = match fs::read_to_string(path) {
+        Ok(v) => Some(v),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
     if !enabled {
-        return match fs::remove_file(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            result => result,
+        if old.is_some() {
+            fs::remove_file(path)?;
+        }
+        return Ok(false);
+    }
+    let id = crate::channel::ID;
+    let name = crate::channel::NAME;
+    let entry = if let Some(old) = &old {
+        let disabled = |line: &str| {
+            line.trim().eq_ignore_ascii_case("Hidden=true")
+                || line
+                    .trim()
+                    .eq_ignore_ascii_case("X-KDE-autostart-disabled=true")
+                || line
+                    .trim()
+                    .eq_ignore_ascii_case("X-GNOME-Autostart-enabled=false")
         };
+        if !explicit && old.lines().any(disabled) {
+            return Ok(false);
+        }
+        let mut lines = Vec::new();
+        let mut exec = false;
+        for line in old.lines() {
+            if explicit && disabled(line) {
+                continue;
+            }
+            if !exec && line.starts_with("Exec=") {
+                lines.push(format!("Exec={command}"));
+                exec = true;
+            } else {
+                lines.push(line.to_owned());
+            }
+        }
+        if !exec {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidData));
+        }
+        format!("{}\n", lines.join("\n"))
+    } else {
+        format!("[Desktop Entry]\nType=Application\nName={name}\nExec={command}\nIcon={id}\nTerminal=false\nStartupNotify=false\nX-KDE-StartupNotify=false\nX-KDE-autostart-after=panel\n")
+    };
+    if old.as_deref() != Some(&entry) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, entry)?;
     }
-    let command = launch_command()?;
-    let entry = format!("[Desktop Entry]\nType=Application\nName=yoin\nExec={command}\nIcon=io.github.yrmuq.yoin\nTerminal=false\nStartupNotify=false\nX-KDE-StartupNotify=false\nX-KDE-autostart-after=panel\n");
-    if fs::read_to_string(path).is_ok_and(|s| s == entry) {
-        return Ok(());
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(path, entry)
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_profile_survives_resize_and_two_restarts() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../packaging/tests/profile.json")).unwrap();
+        let mut raw = fixture["config"].clone();
+        raw["settings_width"] = 640.into();
+        raw["language"] = "Russian".into();
+        let dir = std::env::temp_dir().join(format!("yoin-profile-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.json");
+        fs::write(&path, raw.to_string()).unwrap();
+        let mut cfg = load_config(&path).unwrap();
+        assert_eq!(cfg.settings_width, 640);
+        cfg.settings_width = 713;
+        for _ in 0..2 {
+            save_config(&cfg, &path).unwrap();
+            cfg = load_config(&path).unwrap();
+            assert_eq!(cfg.settings_width, 713);
+            assert_eq!(cfg.language, "Russian");
+            assert!(!cfg.autostart && !cfg.lock_window_size && !cfg.tray_animations);
+            for (key, value) in fixture["config"].as_object().unwrap() {
+                assert_eq!(&serde_json::to_value(&cfg).unwrap()[key], value, "{key}");
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn package_autostart_keeps_the_other_format_untouched() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
+        fs::create_dir(&dir).unwrap();
+        let id = crate::channel::ID;
+        let old = dir.join(format!("{id}.desktop"));
+        let entry = format!("[Desktop Entry]\nExec=flatpak run {id}\nIcon={id}\nHidden=true\n");
+        fs::write(&old, &entry).unwrap();
+        let appimage = package_entry(&dir, false);
+        assert_ne!(appimage, old);
+        assert_eq!(package_entry(&dir, true), old);
+        write_autostart(true, &appimage, false, "appimage").unwrap();
+        write_autostart(false, &appimage, true, "appimage").unwrap();
+        assert_eq!(fs::read_to_string(&old).unwrap(), entry);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn startup_defaults_on_and_respects_saved_choices() {
@@ -417,6 +565,17 @@ mod tests {
         let path = dir.join("yoin.desktop");
         apply_autostart(true, &path).unwrap();
         assert!(fs::read_to_string(&path).unwrap().contains("\nExec="));
+        let hidden = "[Desktop Entry]\nExec=old\nHidden=true\nComment=keep\n";
+        fs::write(&path, hidden).unwrap();
+        assert!(!write_autostart(true, &path, false, "new").unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), hidden);
+        write_autostart(true, &path, true, "new").unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "[Desktop Entry]\nExec=new\nComment=keep\n"
+        );
+        write_autostart(true, &path, false, "moved").unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("Exec=moved"));
         apply_autostart(false, &path).unwrap();
         assert!(!path.exists());
         fs::remove_dir(dir).unwrap();
@@ -521,7 +680,10 @@ mod tests {
 
     #[test]
     fn old_tile_default_changes_once_and_manual_offsets_survive_restart() {
-        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.json");
+        let before = dir.metadata().unwrap().permissions().mode();
         for (old, expected) in [(-6, -2), (-4, -4), (0, 0), (6, 6)] {
             fs::write(&path, format!(r#"{{"tile_content_offset":{old}}}"#)).unwrap();
             let mut cfg = load_config(&path).unwrap();
@@ -532,19 +694,41 @@ mod tests {
             save_config(&cfg, &path).unwrap();
             assert_eq!(load_config(&path).unwrap().tile_content_offset, -6);
         }
-        fs::remove_file(path).unwrap();
+        assert_eq!(dir.metadata().unwrap().permissions().mode(), before);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reset_keeps_history_and_never_reenables_storage() {
+        let mut cfg = Config {
+            notice_limit: 11,
+            ..Default::default()
+        };
+        for i in 1..=11 {
+            cfg.record_notice(i.to_string(), i);
+        }
+        cfg.reset_appearance();
+        assert_eq!((cfg.notice_limit, cfg.history.len()), (11, 11));
+        cfg.history.clear();
+        cfg.notice_limit = 0;
+        cfg.reset_appearance();
+        assert_eq!(cfg.notice_limit, 0);
+        cfg.history_blocked = true;
+        assert!(cfg
+            .change_history(|_| panic!("damaged history must stay read-only"))
+            .is_err());
     }
 
     #[test]
     fn tile_content_offset_keeps_its_direction_when_saved() {
-        for offset in [-18, 0, 14] {
+        for offset in [-18, -14, 0, 14, 18] {
             let cfg = normalize(Config {
                 tile_content_offset: offset,
                 ..Default::default()
             });
             let restored: Config =
                 serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
-            assert_eq!(restored.tile_content_offset, offset);
+            assert_eq!(restored.tile_content_offset, offset.clamp(-14, 14));
         }
         assert_eq!(
             normalize(Config {
@@ -552,7 +736,7 @@ mod tests {
                 ..Default::default()
             })
             .tile_content_offset,
-            -100
+            -14
         );
         assert_eq!(
             normalize(Config {
@@ -560,7 +744,7 @@ mod tests {
                 ..Default::default()
             })
             .tile_content_offset,
-            100
+            14
         );
     }
 
@@ -619,9 +803,19 @@ mod tests {
         assert_eq!(after.buttons, ["light.test"]);
         assert_eq!(after.settings_height, 704);
         assert_eq!(after.panel_scale, 125);
-        fs::write(&path, b"{").unwrap();
-        assert!(load_config(&path).is_err());
-        assert_eq!(fs::read(&path).unwrap(), b"{");
+        for broken in ["{", "[]", "null", r#"{"url":"a","url":"b"}"#] {
+            fs::write(&path, broken).unwrap();
+            assert!(load_config(&path).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+        }
+        let missing = dir.join("dangling.json");
+        std::os::unix::fs::symlink("missing.json", &missing).unwrap();
+        assert!(load_config(&missing).is_err());
+        assert!(missing.is_symlink());
+        let target = dir.join("blocked");
+        fs::create_dir(&target).unwrap();
+        assert!(write_config(&after, &target).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
         fs::remove_dir_all(dir).unwrap();
     }
 }

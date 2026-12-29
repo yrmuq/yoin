@@ -45,11 +45,8 @@ async fn listen(sender: &UnboundedSender<Message>) -> zbus::Result<()> {
                 .body()
                 .deserialize::<(&str, &str, OwnedVariant)>()
                 .is_ok_and(|(group, key, _)| {
-                    matches!(
-                        (group, key),
-                        (APPEARANCE, "color-scheme" | "accent-color")
-                            | ("org.kde.kdeglobals.General", "ColorScheme")
-                    )
+                    GROUPS.contains(&group)
+                        || (group, key) == ("org.kde.kdeglobals.General", "ColorScheme")
                 });
             std::future::ready(relevant.then_some(true))
         });
@@ -133,7 +130,7 @@ mod tests {
             ),
         ]);
         let colors = palette(settings).unwrap();
-        assert_eq!(colors.window, Rgb::new(12, 23, 34));
+        assert_eq!(colors.window, Rgb::new(24, 24, 24));
         assert_eq!(colors.text, Rgb::new(236, 237, 238));
     }
 }

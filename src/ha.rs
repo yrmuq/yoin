@@ -3,14 +3,13 @@
 
 use serde_json::Value;
 
-pub const APP_ID: &str = "io.github.yrmuq.yoin";
-pub const APP_NAME: &str = "yoin";
+pub const APP_ID: &str = crate::channel::ID;
+pub const APP_NAME: &str = crate::channel::NAME;
 
 const TOGGLE: &[&str] = &[
     "automation",
     "cover",
     "fan",
-    "group",
     "humidifier",
     "input_boolean",
     "light",
@@ -38,21 +37,35 @@ pub struct Entity {
     pub name: String,
     pub domain: String,
     pub state: String,
+    pub updated: String,
+    pub members: Vec<String>,
+    pub capable: bool,
+}
+
+pub fn base_url(value: &str) -> Result<String, ()> {
+    let url = reqwest::Url::parse(value.trim()).map_err(|_| ())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(());
+    }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
+}
+
+pub fn same_server(old: &str, new: &str) -> bool {
+    match (reqwest::Url::parse(old), reqwest::Url::parse(new)) {
+        (Ok(a), Ok(b)) => a.origin() == b.origin(),
+        _ => false,
+    }
 }
 
 pub fn ws_url(url: &str) -> Result<String, ()> {
-    let base = url.trim().trim_end_matches('/');
-    if let Some(rest) = base.strip_prefix("https://") {
-        return Ok(format!("wss://{rest}/api/websocket"));
-    }
-    if let Some(rest) = base.strip_prefix("http://") {
-        return Ok(format!("ws://{rest}/api/websocket"));
-    }
-    Err(())
-}
-
-pub fn http_url(url: &str, path: &str) -> String {
-    format!("{}{path}", url.trim().trim_end_matches('/'))
+    let base = base_url(url)?;
+    Ok(format!("{}/api/websocket", base.replacen("http", "ws", 1)))
 }
 
 pub fn registration_body(
@@ -78,7 +91,10 @@ pub fn registration_body(
 
 pub fn action_for(entity_id: &str, state: &str) -> Option<(&'static str, String)> {
     let (domain, _) = entity_id.split_once('.')?;
-    if domain.is_empty() {
+    if domain == "script" && state.is_empty() {
+        return Some(("script", "turn_on".into()));
+    }
+    if matches!(state, "" | "unknown" | "unavailable") {
         return None;
     }
     if TOGGLE.contains(&domain) {
@@ -87,19 +103,30 @@ pub fn action_for(entity_id: &str, state: &str) -> Option<(&'static str, String)
     if domain == "script" {
         return Some(("script", "turn_on".into()));
     }
+    if domain == "group" {
+        return match state {
+            "on" => Some(("homeassistant", "turn_off".into())),
+            "off" => Some(("homeassistant", "turn_on".into())),
+            _ => None,
+        };
+    }
     if domain == "lock" {
-        let service = if state == "locked" { "unlock" } else { "lock" };
-        return Some(("lock", service.into()));
+        return match state {
+            "locked" => Some(("lock", "unlock".into())),
+            "unlocked" => Some(("lock", "lock".into())),
+            _ => None,
+        };
     }
     if domain == "alarm_control_panel" {
-        let armed =
-            state.starts_with("armed") || matches!(state, "arming" | "pending" | "triggered");
-        let service = if armed {
-            "alarm_disarm"
-        } else {
-            "alarm_arm_away"
+        return match state {
+            "armed_home"
+            | "armed_away"
+            | "armed_night"
+            | "armed_vacation"
+            | "armed_custom_bypass" => Some(("alarm_control_panel", "alarm_disarm".into())),
+            "disarmed" => Some(("alarm_control_panel", "alarm_arm_away".into())),
+            _ => None,
         };
-        return Some(("alarm_control_panel", service.into()));
     }
     if POWER.contains(&domain) {
         let service = if state == "off" {
@@ -233,13 +260,38 @@ pub fn entities_from_states(states: &Value) -> Vec<Entity> {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        if action_for(eid, &state).is_none() {
-            continue;
-        }
         let domain = eid
             .split_once('.')
             .map(|(d, _)| d.to_string())
             .unwrap_or_default();
+        if !matches!(
+            domain.as_str(),
+            "lock" | "alarm_control_panel" | "script" | "group"
+        ) && domain_static(&domain).is_none()
+        {
+            continue;
+        }
+        let attrs = &st["attributes"];
+        let members = if domain == "group" {
+            attrs["entity_id"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let required = match domain.as_str() {
+            "media_player" => 128 | 256,
+            "cover" | "valve" | "siren" => 1 | 2,
+            "climate" => 128 | 256,
+            "water_heater" => 8,
+            "alarm_control_panel" if state == "disarmed" => 2,
+            _ => 0,
+        };
+        let capable = attrs["supported_features"].as_u64().unwrap_or(0) & required == required;
         let name = st
             .get("attributes")
             .and_then(|a| a.get("friendly_name"))
@@ -253,6 +305,9 @@ pub fn entities_from_states(states: &Value) -> Vec<Entity> {
             name,
             domain,
             state,
+            members,
+            capable,
+            updated: st["last_updated"].as_str().unwrap_or_default().into(),
         });
     }
     out.sort_by(|a, b| {
@@ -264,14 +319,61 @@ pub fn entities_from_states(states: &Value) -> Vec<Entity> {
     out
 }
 
-pub fn state_event(event: &Value) -> Option<Entity> {
+impl Entity {
+    pub fn supported(&self, entities: &std::collections::HashMap<String, Entity>) -> bool {
+        self.capable
+            && (self.domain != "group"
+                || (!self.members.is_empty()
+                    && self.members.iter().all(|id| {
+                        entities.get(id).is_some_and(|member| {
+                            member.capable
+                                && TOGGLE.contains(&member.domain.as_str())
+                                && matches!(member.state.as_str(), "on" | "off")
+                        })
+                    })))
+    }
+
+    pub fn ready(&self, entities: &std::collections::HashMap<String, Entity>) -> bool {
+        self.supported(entities) && action_for(&self.entity_id, &self.state).is_some()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Change {
+    pub id: String,
+    pub updated: String,
+    pub entity: Option<Entity>,
+}
+
+pub fn state_event(event: &Value) -> Option<Change> {
     if event.get("event_type").and_then(Value::as_str) != Some("state_changed") {
         return None;
     }
-    let new_state = event.get("data")?.get("new_state")?;
-    entities_from_states(&Value::Array(vec![new_state.clone()]))
-        .into_iter()
-        .next()
+    let data = event.get("data")?;
+    let state = data.get("new_state")?;
+    let id = data
+        .get("entity_id")
+        .or_else(|| state.get("entity_id"))?
+        .as_str()?;
+    let entity = if state.is_null() {
+        None
+    } else {
+        let entity = entities_from_states(&Value::Array(vec![state.clone()])).pop()?;
+        if entity.entity_id != id {
+            return None;
+        }
+        Some(entity)
+    };
+    let updated = state["last_updated"]
+        .as_str()
+        .or_else(|| event["time_fired"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    Some(Change {
+        id: id.into(),
+        updated,
+        entity,
+    })
 }
 
 pub fn button_label(entity_id: &str, known: Option<&Entity>, unset: &str) -> String {
@@ -290,7 +392,8 @@ pub fn button_label(entity_id: &str, known: Option<&Entity>, unset: &str) -> Str
 
 pub fn button_on(known: Option<&Entity>) -> bool {
     let Some(known) = known else { return false };
-    !QUIET.iter().any(|item| *item == known.state)
+    action_for(&known.entity_id, &known.state).is_some()
+        && !QUIET.iter().any(|item| *item == known.state)
 }
 
 pub fn entity_kind(entity_id: &str, known: Option<&Entity>) -> String {
@@ -333,7 +436,72 @@ mod tests {
     use super::*;
 
     #[test]
+    fn blocked_states_never_choose_a_command_or_show_a_locked_door() {
+        for state in [
+            "jammed",
+            "unknown",
+            "unavailable",
+            "locking",
+            "unlocking",
+            "open",
+            "",
+        ] {
+            let entities = entities_from_states(
+                &serde_json::json!([{"entity_id":"lock.entry","state":state}]),
+            );
+            assert!(!button_on(entities.first()));
+            assert!(action_for("lock.entry", state).is_none());
+        }
+        for state in [
+            "unknown",
+            "unavailable",
+            "pending",
+            "arming",
+            "triggered",
+            "disarming",
+        ] {
+            assert!(action_for("alarm_control_panel.home", state).is_none());
+        }
+    }
+
+    #[test]
+    fn only_switchable_groups_and_players_are_available() {
+        let items: std::collections::HashMap<_, _> = entities_from_states(&serde_json::json!([
+            {"entity_id":"group.kitchen","state":"off","attributes":{"entity_id":["switch.a"]}},
+            {"entity_id":"group.reading","state":"off","attributes":{"entity_id":["sensor.a"]}},
+            {"entity_id":"switch.a","state":"on"},
+            {"entity_id":"light.group","state":"on","attributes":{"entity_id":["light.a"]}},
+            {"entity_id":"media_player.tv","state":"off","attributes":{"supported_features":128}},
+            {"entity_id":"media_player.hifi","state":"off","attributes":{"supported_features":384}}
+        ]))
+        .into_iter()
+        .map(|e| (e.entity_id.clone(), e))
+        .collect();
+        for id in ["group.kitchen", "light.group", "media_player.hifi"] {
+            assert!(items[id].ready(&items));
+        }
+        for id in ["group.reading", "media_player.tv"] {
+            assert!(!items[id].ready(&items));
+        }
+        assert_eq!(
+            action_for("group.kitchen", "off"),
+            Some(("homeassistant", "turn_on".into()))
+        );
+    }
+
+    #[test]
     fn urls_follow_the_scheme() {
+        assert_eq!(
+            ws_url("HTTPS://HA.local/prefix/").unwrap(),
+            "wss://ha.local/prefix/api/websocket"
+        );
+        for bad in ["https://ha?a", "http://ha/#frag", "http://user@ha/"] {
+            assert!(base_url(bad).is_err());
+        }
+        assert!(same_server("https://ha", "https://HA:443/prefix"));
+        for other in ["http://ha", "https://ha:8080", "https://other"] {
+            assert!(!same_server("https://ha", other));
+        }
         assert_eq!(
             ws_url("https://ha.local/").unwrap(),
             "wss://ha.local/api/websocket"

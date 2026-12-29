@@ -37,7 +37,11 @@ pub enum ClientEv {
     StatusDetail(u32, String),
     Registered(String),
     Entities(Vec<Entity>),
-    State(Entity),
+    State(ha::Change),
+    Action {
+        entity: String,
+        result: Result<(), (u32, String)>,
+    },
     Notify {
         title: String,
         message: String,
@@ -103,6 +107,100 @@ enum Loop {
     Stop,
 }
 
+#[derive(Default)]
+struct StateSync {
+    pending: std::collections::HashMap<String, ha::Change>,
+    times: std::collections::HashMap<String, String>,
+    loaded: bool,
+}
+
+impl StateSync {
+    fn event(&mut self, change: ha::Change) -> Option<ClientEv> {
+        if self
+            .times
+            .get(&change.id)
+            .is_some_and(|time| !change.updated.is_empty() && *time > change.updated)
+        {
+            return None;
+        }
+        self.times.insert(change.id.clone(), change.updated.clone());
+        if self.loaded {
+            Some(ClientEv::State(change))
+        } else {
+            self.pending.insert(change.id.clone(), change);
+            None
+        }
+    }
+
+    fn snapshot(&mut self, values: &Value) -> ClientEv {
+        let mut items: std::collections::HashMap<_, _> = ha::entities_from_states(values)
+            .into_iter()
+            .map(|e| (e.entity_id.clone(), e))
+            .collect();
+        for e in items.values() {
+            self.times.insert(e.entity_id.clone(), e.updated.clone());
+        }
+        self.loaded = true;
+        for (_, change) in std::mem::take(&mut self.pending) {
+            if let Some(ClientEv::State(change)) = self.event(change) {
+                if let Some(entity) = change.entity {
+                    items.insert(change.id, entity);
+                } else {
+                    items.remove(&change.id);
+                }
+            }
+        }
+        ClientEv::Entities(items.into_values().collect())
+    }
+}
+
+struct Calls<'a> {
+    out: &'a mpsc::UnboundedSender<ClientEv>,
+    pending: std::collections::VecDeque<(i64, String, tokio::time::Instant)>,
+}
+
+impl Calls<'_> {
+    fn fail(&self, entity: String, code: u32) {
+        let _ = self.out.send(ClientEv::Action {
+            entity,
+            result: Err((code, String::new())),
+        });
+    }
+
+    fn expire(&mut self, now: tokio::time::Instant) {
+        while self
+            .pending
+            .front()
+            .is_some_and(|(_, _, expires)| *expires <= now)
+        {
+            let (_, entity, _) = self.pending.pop_front().unwrap();
+            self.fail(entity, 195);
+        }
+    }
+
+    fn complete(&mut self, id: i64, ok: bool, data: &Value) {
+        self.expire(tokio::time::Instant::now());
+        let Some(pos) = self.pending.iter().position(|(n, _, _)| *n == id) else {
+            return;
+        };
+        let (_, entity, _) = self.pending.remove(pos).unwrap();
+        let result = if ok {
+            Ok(())
+        } else {
+            let detail = data["error"]["message"].as_str().unwrap_or_default();
+            Err((if detail.is_empty() { 193 } else { 119 }, detail.to_owned()))
+        };
+        let _ = self.out.send(ClientEv::Action { entity, result });
+    }
+}
+impl Drop for Calls<'_> {
+    fn drop(&mut self) {
+        while let Some((_, entity, _)) = self.pending.pop_front() {
+            self.fail(entity, 196);
+        }
+    }
+}
+
 async fn run_once(
     mut session: Session,
     cmds: &mut mpsc::UnboundedReceiver<ClientCmd>,
@@ -155,7 +253,7 @@ async fn run_once(
     };
     let (mut write, mut read) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    let writer = tokio::spawn(async move {
+    let mut writer = tokio::spawn(async move {
         while let Some(text) = rx.recv().await {
             if write.send(Message::Text(text.into())).await.is_err() {
                 break;
@@ -166,7 +264,11 @@ async fn run_once(
     let mut push_id: Option<i64> = None;
     let mut state_id: Option<i64> = None;
     let mut pending: Vec<(i64, &'static str)> = Vec::new();
-    let mut service_ids: Vec<(i64, String)> = Vec::new();
+    let mut calls = Calls {
+        out,
+        pending: Default::default(),
+    };
+    let mut states = StateSync::default();
     let mut ready = false;
     let mut ready_at = std::time::Instant::now();
     let mut heartbeat = tokio::time::interval(Duration::from_secs(30));
@@ -182,7 +284,15 @@ async fn run_once(
         let _ = tx.send(body.to_string());
     };
     loop {
+        let deadline = calls.pending.front().map(|(_, _, time)| *time);
         tokio::select! {
+            _ = &mut writer => {
+                let _ = out.send(ClientEv::Connection(194));
+                return Loop::Retry {session, immediate: false};
+            }
+            _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {
+                calls.expire(tokio::time::Instant::now());
+            }
             cmd = cmds.recv() => {
                 match cmd {
                     Some(ClientCmd::Start(next)) => {
@@ -199,7 +309,7 @@ async fn run_once(
                     }
                     Some(ClientCmd::Call { entity, state, pressed }) => {
                         if ready && pressed >= ready_at {
-                            send_service(&tx, &mut next_id, &mut service_ids, out, &entity, &state);
+                            send_service(&tx, &mut next_id, &mut calls, &entity, &state);
                         }
                     }
                     None => {
@@ -257,9 +367,6 @@ async fn run_once(
                         pending.push((next_id, "push"));
                         send(&tx, next_id, json!({"type": "mobile_app/push_notification_channel", "webhook_id": session.webhook_id, "support_confirm": true}));
                         next_id += 1;
-                        pending.push((next_id, "states"));
-                        send(&tx, next_id, json!({"type": "get_states"}));
-                        next_id += 1;
                         state_id = Some(next_id);
                         pending.push((next_id, "events"));
                         send(&tx, next_id, json!({"type": "subscribe_events", "event_type": "state_changed"}));
@@ -285,8 +392,8 @@ async fn run_once(
                                 let _ = out.send(ClientEv::Notify { title, message, image });
                             }
                         } else if ident == state_id {
-                            if let Some(entity) = ha::state_event(event) {
-                                let _ = out.send(ClientEv::State(entity));
+                            if let Some(ev) = ha::state_event(event).and_then(|e| states.event(e)) {
+                                let _ = out.send(ev);
                             }
                         }
                     }
@@ -297,14 +404,26 @@ async fn run_once(
                             if let Some(pos) = pending.iter().position(|(n, _)| *n == id) {
                                 let (_, kind) = pending.remove(pos);
                                 if !ok {
-                                    if kind == "push" { session.webhook_id.clear(); }
-                                    let _ = out.send(ClientEv::Connection(32));
+                                    let code = match kind {
+                                        "push" => {session.webhook_id.clear(); 189}
+                                        "states" => 190,
+                                        _ => 191,
+                                    };
+                                    let _ = out.send(ClientEv::Connection(code));
                                     writer.abort();
                                     return Loop::Retry { session, immediate: false };
                                 }
-                                if kind == "states" && ok {
-                                    let list = ha::entities_from_states(data.get("result").unwrap_or(&Value::Null));
-                                    let _ = out.send(ClientEv::Entities(list));
+                                if kind == "events" {
+                                    next_id += 1;
+                                    pending.push((next_id, "states"));
+                                    send(&tx, next_id, json!({"type": "get_states"}));
+                                } else if kind == "states" {
+                                    if !data["result"].is_array() {
+                                        let _ = out.send(ClientEv::Connection(204));
+                                        writer.abort();
+                                        return Loop::Retry {session, immediate: false};
+                                    }
+                                    let _ = out.send(states.snapshot(&data["result"]));
                                 }
                                 if pending.is_empty() && !ready {
                                     ready_at=std::time::Instant::now();ready = true;
@@ -312,18 +431,7 @@ async fn run_once(
 
                                 }
                             }
-                            if let Some(pos) = service_ids.iter().position(|(n, _)| *n == id) {
-                                let (_, entity) = service_ids.remove(pos);
-                                if !ok {
-                                    let message = data.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or("").to_string();
-                                    if message.is_empty() {
-                                        let _ = out.send(ClientEv::Status(33));
-                                    } else {
-                                        let _ = out.send(ClientEv::StatusDetail(119, message));
-                                    }
-                                }
-                                let _ = entity;
-                            }
+                            calls.complete(id, ok, &data);
                         }
                     }
                     _ => {}
@@ -336,17 +444,24 @@ async fn run_once(
 fn send_service(
     tx: &tokio::sync::mpsc::UnboundedSender<String>,
     next_id: &mut i64,
-    service_ids: &mut Vec<(i64, String)>,
-    out: &tokio::sync::mpsc::UnboundedSender<ClientEv>,
+    calls: &mut Calls<'_>,
     entity: &str,
     state: &str,
 ) {
     let Some((domain, service)) = ha::action_for(entity, state) else {
-        let _ = out.send(ClientEv::Status(33));
+        calls.fail(entity.to_owned(), 192);
         return;
     };
+    if calls.pending.len() >= 64 {
+        calls.fail(entity.to_owned(), 203);
+        return;
+    }
     *next_id += 1;
-    service_ids.push((*next_id, entity.to_string()));
+    calls.pending.push_back((
+        *next_id,
+        entity.to_owned(),
+        tokio::time::Instant::now() + Duration::from_secs(15),
+    ));
     let body = json!({
         "id": *next_id,
         "type": "call_service",
@@ -364,12 +479,11 @@ enum RegistrationError {
 
 async fn register(session: &Session) -> Result<String, RegistrationError> {
     use RegistrationError::{Http, Status};
-    let url = ha::http_url(&session.url, "/api/mobile_app/registrations");
-    if ha::ws_url(&session.url).is_err() {
-        return Err(Status(110));
-    }
+    let base = ha::base_url(&session.url).map_err(|_| Status(110))?;
+    let url = format!("{base}/api/mobile_app/registrations");
     let client = reqwest::Client::builder()
         .use_rustls_tls()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|_| Status(114))?;
@@ -406,6 +520,67 @@ async fn register(session: &Session) -> Result<String, RegistrationError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buffered_events_and_removals_win_over_stale_snapshots() {
+        let change = |state: Value, time: &str| {
+            ha::state_event(&json!({
+                "event_type":"state_changed","time_fired":time,
+                "data":{"entity_id":"light.door","new_state":state}
+            }))
+            .unwrap()
+        };
+        for (event_time, expected) in [
+            ("2026-01-01T10:00:00+00:00", "on"),
+            ("2026-01-01T08:00:00+00:00", "off"),
+        ] {
+            let mut sync = StateSync::default();
+            let update = change(json!({"entity_id":"light.door","state":"on"}), event_time);
+            assert!(sync.event(update).is_none());
+            let ClientEv::Entities(list) = sync.snapshot(&json!([{"entity_id":"light.door","state":"off","last_updated":"2026-01-01T09:00:00+00:00"}])) else {panic!()};
+            assert_eq!(list[0].state, expected);
+            let gone = change(Value::Null, "2026-01-01T11:00:00+00:00");
+            assert!(matches!(
+                sync.event(gone),
+                Some(ClientEv::State(ha::Change { entity: None, .. }))
+            ));
+            assert!(sync
+                .event(change(
+                    json!({"entity_id":"light.door","state":"on"}),
+                    event_time
+                ))
+                .is_none());
+            assert!(sync
+                .event(change(
+                    json!({"entity_id":"light.door","state":"on"}),
+                    "2026-01-01T12:00:00+00:00"
+                ))
+                .is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn expired_actions_are_not_replayed_or_confirmed_late() {
+        let (out, mut events) = mpsc::unbounded_channel();
+        let (tx, mut frames) = mpsc::unbounded_channel();
+        let mut calls = Calls {
+            out: &out,
+            pending: Default::default(),
+        };
+        let mut id = 0;
+        send_service(&tx, &mut id, &mut calls, "switch.test", "off");
+        assert!(frames.try_recv().is_ok());
+        calls.expire(tokio::time::Instant::now() + Duration::from_secs(16));
+        assert!(matches!(
+            events.try_recv(),
+            Ok(ClientEv::Action {
+                result: Err((195, _)),
+                ..
+            })
+        ));
+        calls.complete(id, true, &Value::Null);
+        assert!(frames.try_recv().is_err() && events.try_recv().is_err());
+    }
 
     #[tokio::test]
     async fn manual_probe_only_accepts_its_own_pong() {
@@ -495,8 +670,9 @@ mod tests {
                         let request = socket.next().await.unwrap().unwrap();
                         let request: Value = serde_json::from_str(request.to_text().unwrap()).unwrap();
                         if index == 2 {
+                            assert_eq!(request["type"], "get_states");
                             wait.await.unwrap();
-                            socket.send(Message::Text(json!({"id": request["id"], "type": "result", "success": accepted}).to_string().into())).await.unwrap();
+                            socket.send(Message::Text(json!({"id": request["id"], "type": "result", "success": accepted, "result": []}).to_string().into())).await.unwrap();
                             if accepted { socket.close(None).await.unwrap(); }
                             break;
                         }
@@ -510,10 +686,12 @@ mod tests {
                     run_once(session, &mut rx, &out).await;
                 });
                 assert!(matches!(events.recv().await.unwrap(), ClientEv::Connection(21)));
-                assert!(matches!(events.recv().await.unwrap(), ClientEv::Entities(_)));
                 assert!(tokio::time::timeout(Duration::from_millis(50), events.recv()).await.is_err(), "reported connected before subscription confirmation");
                 release.send(()).unwrap();
-                let expected = if accepted { 22 } else { 32 };
+                if accepted {
+                    assert!(matches!(events.recv().await.unwrap(),ClientEv::Entities(_)));
+                }
+                let expected = if accepted { 22 } else { 190 };
                 assert!(matches!(events.recv().await.unwrap(), ClientEv::Connection(id) if id == expected));
                 if accepted { assert!(matches!(events.recv().await.unwrap(), ClientEv::Connection(24))); }
                 worker.await.unwrap();
@@ -643,6 +821,7 @@ mod tests {
             assert!(matches!(events.recv().await,Some(ClientEv::Notify{image:Some(path),..}) if path=="/api/preview"));
             socket.close(None).await.unwrap();
             assert!(matches!(events.recv().await,Some(ClientEv::Connection(24))));
+            assert!(matches!(events.recv().await,Some(ClientEv::Action{entity,result:Err((196,_))}) if entity=="switch.fresh"));
             if round==0 {tx.send(press("switch.offline",std::time::Instant::now())).unwrap();}
         }
         }).await.unwrap();

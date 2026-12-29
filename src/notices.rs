@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -58,43 +58,78 @@ fn clear_files(history: &Path, shots: &Path, cache: &Path) -> std::io::Result<()
     error.map_or(Ok(()), Err)
 }
 
-pub fn load() -> Vec<Note> {
-    let Ok(raw) = fs::read_to_string(path()) else {
-        return Vec::new();
-    };
-    let Ok(rows) = serde_json::from_str::<Vec<Stored>>(&raw) else {
-        return Vec::new();
-    };
-    rows.into_iter()
-        .map(from_stored)
-        .filter(|note| note.at > 0)
-        .collect()
+pub fn private_dir(dir: &Path) -> std::io::Result<()> {
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(dir)?;
+    if !dir.symlink_metadata()?.is_dir() {
+        return Err(std::io::Error::other("Invalid notification directory"));
+    }
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
 
-pub fn save(notes: &[Note]) {
-    let rows: Vec<Stored> = notes.iter().map(to_stored).collect();
-    let Ok(payload) = serde_json::to_string_pretty(&rows) else {
-        return;
+pub fn load() -> std::io::Result<Vec<Note>> {
+    private_dir(&config::state_dir())?;
+    private_dir(&shots_dir())?;
+    private_dir(&crate::notify::shot_dir())?;
+    for (dir, cache) in [(shots_dir(), false), (crate::notify::shot_dir(), true)] {
+        for entry in fs::read_dir(dir)? {
+            let item = entry?;
+            if item.file_type()?.is_file()
+                && item.file_name().to_string_lossy().starts_with("shot-")
+            {
+                if cache {
+                    fs::remove_file(item.path())?;
+                } else {
+                    fs::set_permissions(item.path(), fs::Permissions::from_mode(0o600))?;
+                }
+            }
+        }
+    }
+    load_from(&path())
+}
+
+fn load_from(path: &Path) -> std::io::Result<Vec<Note>> {
+    let raw = match fs::read(path) {
+        Ok(v) => v,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => {
+            return Ok(Vec::new())
+        }
+        Err(e) => return Err(e),
     };
-    let path = path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+    let rows = serde_json::from_slice::<Vec<Stored>>(&raw)
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+    if rows.iter().any(|row| row.at <= 0) {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidData));
     }
-    let tmp = path.with_extension("json.tmp");
-    let wrote = (|| -> std::io::Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        file.write_all(payload.as_bytes())?;
+    Ok(rows.into_iter().map(from_stored).collect())
+}
+
+pub fn save(notes: &[Note]) -> std::io::Result<()> {
+    private_dir(&config::state_dir())?;
+    save_at(&path(), notes)
+}
+
+fn save_at(path: &Path, notes: &[Note]) -> std::io::Result<()> {
+    let rows: Vec<Stored> = notes.iter().map(to_stored).collect();
+    let payload = serde_json::to_vec_pretty(&rows)?;
+    let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let result = (|| {
+        file.write_all(&payload)?;
         file.write_all(b"\n")?;
-        Ok(())
+        file.sync_all()?;
+        fs::rename(&tmp, path)
     })();
-    if wrote.is_ok() {
-        let _ = fs::rename(&tmp, &path);
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
     }
+    result
 }
 
 /// Keeps the newest `limit` notices. Zero drops every notice, including the
@@ -161,10 +196,23 @@ pub fn keep_shot(source: &Path) -> Option<String> {
         return None;
     }
     let dir = shots_dir();
-    fs::create_dir_all(&dir).ok()?;
+    private_dir(&dir).ok()?;
     let id = uuid::Uuid::new_v4().simple();
     let dest = dir.join(format!("shot-{id}.{ext}"));
-    fs::copy(source, &dest).ok()?;
+    let mut source = fs::File::open(source).ok()?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&dest)
+        .ok()?;
+    if std::io::copy(&mut source, &mut file)
+        .and_then(|_| file.sync_all())
+        .is_err()
+    {
+        let _ = fs::remove_file(dest);
+        return None;
+    }
     Some(dest.display().to_string())
 }
 
@@ -292,6 +340,29 @@ impl Note {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn damaged_history_and_failed_replacement_preserve_the_original() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        private_dir(&dir).unwrap();
+        assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        let path = dir.join("notices.json");
+        std::os::unix::fs::symlink("missing.json", &path).unwrap();
+        assert!(load_from(&path).is_err());
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, "{").unwrap();
+        assert!(load_from(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{");
+        save_at(&path, &[Note::new("One".into(), String::new(), 1)]).unwrap();
+        assert_eq!(load_from(&path).unwrap()[0].title, "One");
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        let blocked = dir.join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        assert!(save_at(&blocked, &[]).is_err());
+        assert!(blocked.is_dir());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn disabling_clears_text_and_both_picture_copies() {

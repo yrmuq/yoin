@@ -16,7 +16,12 @@ case "$ARCH" in
     *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
 cd "$ROOT"
-cargo build --locked --release
+case "${CHANNEL:-test}" in
+    stable) cargo build --locked --release --features stable ;;
+    test) cargo build --locked --release ;;
+    *) exit 1 ;;
+esac
+export CHANNEL=${CHANNEL:-test}
 BIN="${CARGO_TARGET_DIR:-$ROOT/target}/release/yoin"
 test -x "$BIN"
 
@@ -27,7 +32,7 @@ mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" \
     "$APPDIR/usr/share/doc/yoin"
 cp "$BIN" "$APPDIR/usr/bin/yoin"
 mkdir -p "$APPDIR/usr/share/yoin/languages"
-cp "$ROOT/assets/icon.png" "$ROOT/assets/tray-dark.png" "$ROOT/assets/tray-light.png" "$APPDIR/usr/share/yoin/"
+cp "$ROOT/src/assets/icon.png" "$ROOT/src/assets/tray-dark.png" "$ROOT/src/assets/tray-light.png" "$APPDIR/usr/share/yoin/"
 cp "$ROOT"/languages/*.ini "$APPDIR/usr/share/yoin/languages/"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/README.md" "$PACK/BUNDLED.txt" \
     "$ROOT/ui/icons/COPYING" \
@@ -59,11 +64,9 @@ done
 
 cp "$PACK/AppRun" "$APPDIR/AppRun"
 chmod +x "$APPDIR/AppRun"
-cp "$ROOT/packaging/io.github.yrmuq.yoin.desktop" "$APPDIR/yoin.desktop"
-cp "$APPDIR/yoin.desktop" "$APPDIR/usr/share/applications/io.github.yrmuq.yoin.desktop"
-cp "$ROOT/assets/icon.svg" "$APPDIR/yoin.svg"
+cp "$ROOT/src/assets/icon.svg" "$APPDIR/yoin.svg"
 rsvg-convert -w 256 -h 256 "$APPDIR/yoin.svg" -o "$APPDIR/yoin.png"
 cp "$APPDIR/yoin.png" "$APPDIR/.DirIcon"
-cp "$APPDIR/yoin.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/yoin.svg"
 
+python3 shared-ci/desktop/cargo-package.py appimage "$CHANNEL" "$APPDIR"
 sh shared-ci/desktop/appimage.sh "$APPDIR"

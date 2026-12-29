@@ -12,7 +12,7 @@
 ---
 
 > [!NOTE]
-> Yoin is in active development and may contain bugs. Saved settings can become outdated. Use `Reset` in General to restore appearance defaults.
+> Yoin is in active development and may contain bugs. Saved settings can become outdated. Use `Reset` in General to restore appearance defaults without changing the saved history or its limit.
 
 ---
 
@@ -41,7 +41,7 @@ Yoin puts Home Assistant controls and local push notifications in the KDE Plasma
 
 | Input | Action |
 | :--- | :--- |
-| Connection | Enter your server URL, a long-lived access token and a device name. Save & Connect appears for incomplete or changed settings and keeps the window open. |
+| Connection | Enter your server URL without query parameters or fragments, a long-lived access token and a device name. A change of host, port or protocol requires re-entering the token. Save & Connect appears for incomplete or changed settings and keeps the window open. |
 | Circular arrow in Connection | Check the saved connection without applying edits. Opening Settings also checks the connection. |
 | Left click (tray) | Open or close the button window. |
 | House (top left) | Open Home Assistant in the browser. Without a configured address, open Settings. |
@@ -52,16 +52,16 @@ Yoin puts Home Assistant controls and local push notifications in the KDE Plasma
 | Start with KDE in General | Launch at login. Enabled by default. |
 | Enable notifications in General → Notifications | Switch off to stop desktop notifications, hide the triangle and erase local history including saved and cached pictures. |
 | Pin | Keep the panel open when another window takes focus. |
-| Arrow | Expand or collapse recent notifications. Set their count to zero to disable history. |
+| Arrow | Expand or collapse recent notifications. At zero, desktop notifications still appear, pictures are temporary and the history stays empty. |
 | Notification picture | Open the saved image. |
 | Pencil (Devices) | Choose the Home Assistant entity, tray label, and Breeze icon. Save applies changes. Click the top-right `×` or outside the editor to discard changes. |
 | Left-button drag (Devices) | Reorder the cards and their corresponding tray buttons. |
 | Button icon size (Dev) | Scale the entity icons in the tray. The default is 140%. |
-| Tile content vertical offset (Dev) | Move the tile icon and label together. Negative values move them up, positive values move them down. The default is −2 px. |
+| Tile content vertical offset (Dev) | Move the tile icon and label together. Negative values move them up, positive values move them down. The range is −14 to 14 px. The default is −2 px. |
 
 Tray panel animations are enabled by default. Update checks are manual unless you enable “Automatically check for updates” in Dev.
 
-Controls are disabled until Home Assistant confirms all subscriptions. Clicks during an outage are discarded. On Plasma Wayland with layer-shell, the panel opens next to the tray without a taskbar entry. X11 and other Wayland compositors may show an entry. You can remove old Yoin window rules in KDE System Settings.
+Controls are disabled until Home Assistant confirms all subscriptions and sends current states. Unavailable devices and locks with an uncertain state show `!`. If a command fails or remains unconfirmed, hover over the marked button to see why. Check the actual state before repeating an action. Clicks during an outage are discarded. On Plasma Wayland with layer-shell, the panel opens next to the tray without a taskbar entry. X11 and other Wayland compositors may show an entry. You can remove old Yoin window rules in KDE System Settings.
 
 A notification uses the device name from Settings. `Fedora` is `notify.mobile_app_fedora`.
 
@@ -93,7 +93,7 @@ Private development drafts use `X.Y.Z-dev.N`. Both formats share the same build 
 
 ### AppImage
 
-Requires `x86_64` Linux, working graphics drivers, a system D-Bus and a StatusNotifier-compatible tray. CI tests on Ubuntu 26.04 and Fedora 45. KDE Plasma is the primary desktop environment.
+Requires `x86_64` Linux with `glibc 2.43` or newer, working graphics drivers, a session D-Bus and a StatusNotifier-compatible tray. On older systems use Flatpak. CI tests on Ubuntu 26.04 and Fedora 45. KDE Plasma is the primary desktop environment.
 
 Get the AppImage from the [latest stable release](https://github.com/yrmuq/yoin/releases/latest) or find an earlier build in the [release archive](https://github.com/yrmuq/yoin/releases).
 

@@ -40,6 +40,17 @@ impl ConnectionCheck {
     }
 }
 
+fn token_matches_server(
+    saved: &config::Config,
+    typed_for: Option<&str>,
+    destination: &str,
+) -> bool {
+    match typed_for {
+        Some(origin) => ha::same_server(origin, destination),
+        None => saved.token.is_empty() || ha::same_server(&saved.url, destination),
+    }
+}
+
 impl App {
     pub fn start_client(&mut self) {
         let c = &self.ui.config;
@@ -127,13 +138,18 @@ impl App {
             self.error = self.ui.catalog.status(19, &[]);
             return Task::none();
         }
-        if !reqwest::Url::parse(&next.url)
-            .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
-        {
+        let Ok(url) = ha::base_url(&next.url) else {
             self.error = self.ui.catalog.status(110, &[]);
             return Task::none();
-        }
+        };
+        next.url = url;
         let current = &self.ui.config;
+        if !token_matches_server(current, self.token_target.as_deref(), &next.url) {
+            self.error = self.ui.catalog.status(188, &[&next.url]);
+            self.token.clear();
+            self.reveal = false;
+            return Task::none();
+        }
         if current.url != next.url
             || current.token != next.token
             || current.device_name != next.device_name
@@ -148,6 +164,8 @@ impl App {
         self.token.clone_from(&next.token);
         self.device_name.clone_from(&next.device_name);
         self.ui.config = next;
+        self.token_target = None;
+        self.ui.action_error = None;
         self.error.clear();
         self.reveal = false;
         self.start_client();
@@ -155,10 +173,15 @@ impl App {
     }
 
     pub fn remove_notice(&mut self, index: usize) {
-        let notes = &mut self.ui.config.history;
-        if let Some(path) = notices::dismiss(notes, index) {
-            notices::save(notes);
-            notices::forget(&[path]);
+        if let Err(e) = self
+            .ui
+            .config
+            .change_history(|notes| notices::dismiss(notes, index).into_iter().collect())
+        {
+            if let Some(note) = self.ui.config.history.get_mut(index) {
+                note.dismissed_at = None;
+            }
+            self.error = self.ui.catalog.status(200, &[&e.to_string()]);
         }
     }
 
@@ -169,7 +192,7 @@ impl App {
             ClientEv::Connection(code) => {
                 self.connection_check.pending = false;
                 self.ui.connection = code;
-                if code == 21 || code == 22 {
+                if matches!(code, 21 | 22) && self.error.starts_with("[YOIN-E117]") {
                     self.error.clear();
                 }
                 self.update_tray();
@@ -186,8 +209,29 @@ impl App {
                 self.ui.entities =
                     Arc::new(list.into_iter().map(|e| (e.entity_id.clone(), e)).collect())
             }
-            ClientEv::State(entity) => {
-                Arc::make_mut(&mut self.ui.entities).insert(entity.entity_id.clone(), entity);
+            ClientEv::State(change) => {
+                let items = Arc::make_mut(&mut self.ui.entities);
+                if let Some(entity) = change.entity {
+                    items.insert(change.id, entity);
+                } else {
+                    items.remove(&change.id);
+                }
+            }
+            ClientEv::Action { entity, result } => {
+                match result {
+                    Ok(())
+                        if self
+                            .ui
+                            .action_error
+                            .as_ref()
+                            .is_some_and(|(id, _, _)| *id == entity) =>
+                    {
+                        self.ui.action_error = None
+                    }
+                    Ok(()) => return false,
+                    Err((code, detail)) => self.ui.action_error = Some((entity, code, detail)),
+                }
+                self.update_tray();
             }
             ClientEv::Notify {
                 title,
@@ -200,11 +244,15 @@ impl App {
                 let note = notices::Note::new(title.clone(), message.clone(), now() as i64);
                 let id = note.id.clone();
                 let limit = cfg.notice_limit as usize;
-                if limit > 0 {
-                    let dropped = notices::push(&mut cfg.history, note, limit);
-                    notices::save(&cfg.history);
-                    notices::forget(&dropped);
-                }
+                let keep = limit > 0
+                    && !cfg.history_blocked
+                    && match cfg.change_history(|notes| notices::push(notes, note, limit)) {
+                        Ok(()) => true,
+                        Err(e) => {
+                            self.error = self.ui.catalog.status(200, &[&e.to_string()]);
+                            false
+                        }
+                    };
                 let base = cfg.url.clone();
                 let token = cfg.token.clone();
                 let back = self.sender.clone();
@@ -216,33 +264,47 @@ impl App {
                             Some(raw) => notify::fetch_image(&base, &token, &raw).await,
                             None => None,
                         };
-                        let stored = photo
-                            .as_deref()
-                            .filter(|_| limit > 0)
-                            .and_then(|p| notices::keep_shot(std::path::Path::new(p)));
-                        if let Some(path) = stored.clone() {
-                            let _ = back.send(Message::Event(Event::Client(
-                                generation,
-                                ClientEv::Shot { id, path },
-                            )));
+                        let picture = photo.as_ref().map(|p| p.0.as_str());
+                        if keep {
+                            if let Some(path) = picture {
+                                let _ = back.send(Message::Event(Event::Client(
+                                    generation,
+                                    ClientEv::Shot {
+                                        id,
+                                        path: path.into(),
+                                    },
+                                )));
+                            }
                         }
                         let icon = icons::asset_path("icon.png");
-                        notify::announce(
-                            &title,
-                            &message,
-                            &icon.to_string_lossy(),
-                            stored.as_deref().or(photo.as_deref()),
-                        )
-                        .await;
+                        if !notify::announce(&title, &message, &icon.to_string_lossy(), picture)
+                            .await
+                        {
+                            let _ = back.send(Message::Event(Event::Client(
+                                generation,
+                                ClientEv::Status(197),
+                            )));
+                        }
+                        if photo.is_some() {
+                            tokio::time::sleep(Duration::from_secs(10)).await;
+                        }
                     },
                     &self.runtime,
                 );
             }
             ClientEv::Shot { id, path } => {
-                if notices::attach(&mut cfg.history, &id, path.clone()) {
-                    notices::save(&cfg.history);
-                } else {
-                    notices::forget(&[path]);
+                if cfg.history.iter().any(|note| note.id == id) {
+                    if let Some(saved) = notices::keep_shot(std::path::Path::new(&path)) {
+                        if let Err(e) = cfg.change_history(|notes| {
+                            notices::attach(notes, &id, saved.clone());
+                            Vec::new()
+                        }) {
+                            notices::forget(&[saved]);
+                            self.error = self.ui.catalog.status(200, &[&e.to_string()]);
+                        }
+                    } else {
+                        self.error = self.ui.catalog.status(201, &[]);
+                    }
                 }
             }
         }
@@ -253,6 +315,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_token_stays_with_its_intended_origin() {
+        let saved = config::Config {
+            url: "https://first.local".into(),
+            token: "fixture".into(),
+            ..Default::default()
+        };
+        let second = "https://second.local";
+        assert!(token_matches_server(
+            &saved,
+            None,
+            "https://FIRST.local:443/prefix"
+        ));
+        for url in [second, "http://first.local", "https://first.local:8123"] {
+            assert!(!token_matches_server(&saved, None, url));
+            assert!(token_matches_server(&saved, Some(url), url));
+            assert!(!token_matches_server(&saved, Some(url), &saved.url));
+        }
+    }
 
     #[test]
     fn fast_reply_keeps_one_turn_and_slow_reply_keeps_checking() {

@@ -9,11 +9,14 @@ inputs: [Cargo.toml, Cargo.lock, packaging/flatpak/io.github.yrmuq.yoin.json, pa
 commands:
   check: sh packaging/check.sh
   appimage: sh packaging/appimage/build.sh && sh packaging/appimage/check.sh
-  flatpak: sh packaging/flatpak/build.sh "$ARCH" "$CHANNEL"
+  flatpak: bash shared-ci/desktop/cargo-flatpak.sh
+  gear: node shared-ci/desktop/gear-lever.mjs
   test: sh packaging/tests/native-flatpak.sh "$CHANNEL"
   upgrade: sh packaging/flatpak/check.sh
 desktop:
   numbered_dev: true
+  dev_id: io.github.yrmuq.yoin.Devel
+  display_name: yoin
   title: yoin-buttons
   manifest: packaging/flatpak/io.github.yrmuq.yoin.json
   remote: yoin
@@ -21,6 +24,12 @@ desktop:
   key_sha256: 3bfbccf12af327f39d352bd8e7907fab653ecb02f6266fcdd214545683e5d0ae
   url: https://yrmuq.github.io/yoin/
   config: yoin/config.json
+  settings:
+    area: config
+    dev_config: yoin-dev/config.json
+    resize: true
+    stable: {language: Russian}
+    dev: {language: English}
   key_transition:
     from: v0.21.0
     to: v1.0.0

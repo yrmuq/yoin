@@ -124,7 +124,7 @@ impl App {
             max_size: Some(Size::new(2200., 1800.)),
             resizable: !self.ui.config.lock_window_size,
             platform_specific: window::settings::PlatformSpecific {
-                application_id: "io.github.yrmuq.yoin".into(),
+                application_id: crate::channel::ID.into(),
                 ..Default::default()
             },
             ..Default::default()
@@ -289,7 +289,11 @@ impl App {
 
     pub(crate) fn update_tray(&self) {
         let icons = icons::tray(self.ui.palette.window.is_dark());
-        let summary = self.ui.catalog.status(self.ui.connection, &[]);
+        let mut summary = self.ui.catalog.status(self.ui.connection, &[]);
+        if let Some(error) = self.ui.action_message() {
+            summary.push('\n');
+            summary.push_str(&error);
+        }
         let labels = [self.ui.catalog.tr(1), self.ui.catalog.tr(2)];
         let tray = self.tray.clone();
         self.runtime.spawn(async move {
@@ -357,7 +361,7 @@ impl App {
                 .ui
                 .catalog
                 .failure("YOIN-E125", "Could not save settings: {}", e);
-            eprintln!("yoin: {}", self.error);
+            eprintln!("{}: {}", crate::channel::NAME, self.error);
         } else if self.error.starts_with("[YOIN-E125]") {
             self.error.clear();
         }
@@ -397,7 +401,7 @@ impl App {
                     "Could not run the event loop: {}",
                     error,
                 );
-                eprintln!("yoin: {}", self.error);
+                eprintln!("{}: {}", crate::channel::NAME, self.error);
                 self.layer = None;
                 self.backend = Backend::Wayland;
                 if self.ui.panel.take().is_some() {
@@ -406,6 +410,23 @@ impl App {
                     return self.open_panel(self.click);
                 }
                 return Task::none();
+            }
+            OpenWindow => {
+                if self.ui.panel.is_some() {
+                    return Task::none();
+                }
+                self.last_toggle = None;
+                self.last_blur = None;
+                return self.open_panel(None);
+            }
+            Resize(id, direction)
+                if self.settings == Some(id) && !self.ui.config.lock_window_size =>
+            {
+                return window::drag_resize(id, direction);
+            }
+            PhotoFailed => {
+                self.error = self.ui.catalog.status(198, &[]);
+                return self.open_settings();
             }
             Toggle(p, token) => {
                 self.ui.activation = token.map(Arc::from);
@@ -440,7 +461,16 @@ impl App {
                     .iter()
                     .any(|n| !path.is_empty() && n.image == path)
                 {
-                    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+                    let sender = self.sender.clone();
+                    self.runtime.spawn_blocking(move || {
+                        if !std::process::Command::new("xdg-open")
+                            .arg(path)
+                            .status()
+                            .is_ok_and(|s| s.success())
+                        {
+                            let _ = sender.send(PhotoFailed);
+                        }
+                    });
                 }
                 return Task::none();
             }
@@ -456,11 +486,20 @@ impl App {
                     if let (Some(client), Some(known)) =
                         (&self.client, self.ui.entities.get(entity))
                     {
-                        let _ = client.send(client::ClientCmd::Call {
-                            entity: entity.clone(),
-                            state: known.state.clone(),
-                            pressed: Instant::now(),
-                        });
+                        if !known.ready(&self.ui.entities) {
+                            return Task::none();
+                        }
+                        if client
+                            .send(client::ClientCmd::Call {
+                                entity: entity.clone(),
+                                state: known.state.clone(),
+                                pressed: Instant::now(),
+                            })
+                            .is_err()
+                        {
+                            self.ui.action_error = Some((entity.clone(), 194, String::new()));
+                            self.update_tray();
+                        }
                     }
                 }
                 return Task::none();
@@ -474,6 +513,7 @@ impl App {
                 return Task::none();
             }
             Token(v) => {
+                self.token_target = ha::base_url(&self.address).ok();
                 self.token = v;
                 return Task::none();
             }
@@ -494,11 +534,14 @@ impl App {
                     // Join cancelled downloads before deleting their files.
                     iced::futures::executor::block_on(self.notification_tasks.shutdown());
                     if let Err(e) = notices::clear() {
+                        self.ui.config.history_blocked = true;
                         self.error = self.ui.catalog.failure(
                             "YOIN-HISTORY",
                             "Could not clear notification history: {}",
                             e,
                         );
+                    } else {
+                        self.ui.config.history_blocked = false;
                     }
                 }
             }
@@ -564,6 +607,7 @@ impl App {
                         self.reveal = false;
                         self.address = self.ui.config.url.clone();
                         self.token = self.ui.config.token.clone();
+                        self.token_target = None;
                         self.device_name = self.ui.config.device_name.clone();
                         self.languages.clear();
                         self.dialog = None;
@@ -818,11 +862,14 @@ impl App {
                     Number::PanelScale => self.ui.config.set_panel_scale(v),
                     Number::TileColumns => self.ui.config.set_tile_columns(v),
                     Number::History => {
-                        self.ui.config.set_history_count(v);
+                        if let Err(e) = self.ui.config.set_history_count(v) {
+                            self.error = self.ui.catalog.status(200, &[&e.to_string()]);
+                            return Task::none();
+                        }
                         self.ui.config.notices_hidden = false;
                     }
                     Number::IconScale => self.ui.config.button_icon_scale = v.clamp(50, 200),
-                    Number::Offset => self.ui.config.tile_content_offset = value.clamp(-100, 100),
+                    Number::Offset => self.ui.config.tile_content_offset = value.clamp(-14, 14),
                     Number::SettingsWidth => {
                         self.ui.config.settings_width = v.clamp(360, 2200);
                         resize = true;

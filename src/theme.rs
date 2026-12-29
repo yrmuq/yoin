@@ -112,7 +112,11 @@ pub fn parse_qt_font(value: &str) -> Option<UiFont> {
     Some(UiFont {
         family: family.to_string(),
         size_px,
-        weight: qt_weight_to_css(qt_weight),
+        weight: if qt_weight >= 100 || parts.len() >= 16 {
+            qt_weight.clamp(1, 1000)
+        } else {
+            qt_weight_to_css(qt_weight)
+        },
     })
 }
 
@@ -168,19 +172,18 @@ pub struct UiPalette {
 
 impl UiPalette {
     fn builtin(dark: bool) -> Self {
-        // Breeze Dark / Breeze Light from the current Plasma Breeze color schemes.
         if dark {
             Self::from_parts(
-                Rgb::new(32, 35, 38),
+                Rgb::new(32, 32, 32),
                 Rgb::new(252, 252, 252),
-                Rgb::new(41, 44, 48),
+                Rgb::new(44, 44, 44),
                 Rgb::new(161, 169, 177),
                 Rgb::new(61, 174, 233),
                 Rgb::new(252, 252, 252),
             )
         } else {
             Self::from_parts(
-                Rgb::new(239, 240, 241),
+                Rgb::new(242, 242, 242),
                 Rgb::new(35, 38, 41),
                 Rgb::new(252, 252, 252),
                 Rgb::new(112, 125, 138),
@@ -198,6 +201,11 @@ impl UiPalette {
         accent: Rgb,
         accent_text: Rgb,
     ) -> Self {
+        let black = Rgb::new(0, 0, 0);
+        let white = Rgb::new(255, 255, 255);
+        let contrast = (window, text) == (black, white) || (window, text) == (white, black);
+        let window = if contrast { window } else { window.neutral() };
+        let button = if contrast { button } else { button.neutral() };
         let frame = mix(window, text, 0.20);
         let outline = mix(accent, text, 0.15);
         let button_hover = mix(button, text, 0.05);
@@ -208,7 +216,7 @@ impl UiPalette {
             text,
             inactive,
             accent,
-            accent_text,
+            accent_text: readable(accent, accent_text),
             frame,
             outline,
         }
@@ -224,6 +232,7 @@ impl UiPalette {
 
     fn set_accent(&mut self, accent: Rgb) {
         self.accent = accent;
+        self.accent_text = readable(accent, self.accent_text);
         self.outline = mix(accent, self.text, 0.15);
     }
 
@@ -250,7 +259,39 @@ impl UiPalette {
     }
 }
 
+fn readable(bg: Rgb, ink: Rgb) -> Rgb {
+    let light = |color: Rgb| {
+        let linear = |x: u8| {
+            let v = f32::from(x) / 255.;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b) + 0.05
+    };
+    let (a, b) = (light(bg), light(ink));
+    if a.max(b) / a.min(b) >= 4.5 {
+        ink
+    } else if a / 0.05 >= 1.05 / a {
+        Rgb::new(0, 0, 0)
+    } else {
+        Rgb::new(255, 255, 255)
+    }
+}
+
 impl Rgb {
+    fn neutral(self) -> Self {
+        let gray = ((u16::from(self.r) + u16::from(self.g) + u16::from(self.b)) / 3) as u8;
+        let gray = if self.is_dark() {
+            gray.clamp(24, 62)
+        } else {
+            gray.clamp(230, 250)
+        };
+        Self::new(gray, gray, gray)
+    }
+
     pub fn is_dark(self) -> bool {
         0.2126 * self.r as f32 + 0.7152 * self.g as f32 + 0.0722 * (self.b as f32) < 128.0
     }
@@ -460,6 +501,13 @@ mod tests {
 
     #[test]
     fn qt_font_uses_point_size_and_normal_weight() {
+        for (old, new) in [(50, 400), (75, 700)] {
+            let legacy = parse_qt_font(&format!("Noto Sans,12,-1,5,{old},0,0,0,0,0")).unwrap();
+            let current =
+                parse_qt_font(&format!("Noto Sans,12,-1,5,{new},0,0,0,0,0,0,0,0,0,0,1")).unwrap();
+            assert_eq!(legacy.weight, current.weight);
+            assert_eq!(current.weight, new);
+        }
         let text = "[General]\nfont=Noto Sans,10,-1,5,50,0,0,0,0,0,Regular\n";
         let font = font_from_kdeglobals(text).unwrap();
         assert_eq!(font.family, "Noto Sans");
@@ -474,7 +522,7 @@ mod tests {
     #[test]
     fn outline_darkens_the_accent_the_breeze_way() {
         let light = UiPalette::builtin(false);
-        assert_eq!(light.frame, Rgb::new(198, 200, 201));
+        assert_eq!(light.frame, Rgb::new(201, 201, 202));
         assert_eq!(light.outline, Rgb::new(57, 154, 204));
         let text = "[Colors:Window]\nBackgroundNormal=239,240,241\nForegroundNormal=35,38,41\n[Colors:Button]\nBackgroundNormal=252,252,252\nDecorationFocus=61,174,233\n[General]\nAccentColor=10,20,30\n";
         let mut colors = UiPalette::builtin(false);
