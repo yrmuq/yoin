@@ -1,5 +1,6 @@
 # map
 
+- `desktop/cargo/` in `yrmuq/.github` handles packaging, upgrade checks and profile isolation. The project selects it with `desktop.package_layout` in `.github/project.yml`.
 - `third_party/iced_tiny_skia/` clips cached text at dropdown edges and rotates cached SVGs around their centers.
 
 - `src/main.rs`, `src/app.rs` and `src/ui.rs` start the iced daemon, handle messages and render the panel, settings and button editor.

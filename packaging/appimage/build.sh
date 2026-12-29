@@ -68,5 +68,5 @@ cp "$ROOT/src/assets/icon.svg" "$APPDIR/yoin.svg"
 rsvg-convert -w 256 -h 256 "$APPDIR/yoin.svg" -o "$APPDIR/yoin.png"
 cp "$APPDIR/yoin.png" "$APPDIR/.DirIcon"
 
-python3 shared-ci/desktop/cargo-package.py appimage "$CHANNEL" "$APPDIR"
+python3 shared-ci/desktop/cargo/package.py appimage "$CHANNEL" "$APPDIR"
 sh shared-ci/desktop/appimage.sh "$APPDIR"
