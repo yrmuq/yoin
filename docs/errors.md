@@ -13,8 +13,6 @@
 | `YOIN-E028` | Could not reach Home Assistant. |
 | `YOIN-E030` | Registration returned junk. |
 | `YOIN-E031` | Home Assistant did not return a webhook id. |
-| `YOIN-E032` | Connection failed. |
-| `YOIN-E033` | The action failed. |
 | `YOIN-E110` | The Home Assistant address is not a valid HTTP or HTTPS URL. |
 | `YOIN-E111` | The WebSocket connection timed out. |
 | `YOIN-E112` | Home Assistant did not confirm the subscriptions in time. |
@@ -38,6 +36,25 @@
 | `YOIN-UPDATE-CHANNEL` | GitHub returned a draft or prerelease. |
 | `YOIN-UPDATE-RELEASE-VERSION` | The release tag is invalid. |
 | `YOIN-UPDATE-INSTALLED-VERSION` | The installed version is invalid. |
+| `YOIN-E188` | The server address changed. The previous token cannot be sent without re-entry. |
+| `YOIN-E189` | Home Assistant rejected the push channel subscription. |
+| `YOIN-E190` | Home Assistant rejected the initial device state request. |
+| `YOIN-E191` | Home Assistant rejected the state change subscription. |
+| `YOIN-E192` | There is no supported action for the entity and its current state. |
+| `YOIN-E193` | Home Assistant rejected the service call without a specific message. |
+| `YOIN-E194` | The outgoing connection to Home Assistant failed. |
+| `YOIN-E195` | The action result is unknown because no reply arrived within 15 seconds. |
+| `YOIN-E196` | The connection closed while waiting for an action result. |
+| `YOIN-E197` | The desktop notification service was unavailable or rejected the notification. |
+| `YOIN-E198` | The system image opener could not start or returned a failure. |
+| `YOIN-E199` | The notification history could not be loaded safely. Recording is suspended to preserve the original. |
+| `YOIN-E200` | The history file could not be written or replaced. Existing attachments are preserved. |
+| `YOIN-E201` | The temporary attachment could not be copied to private history. |
+| `YOIN-E202` | The running application did not accept the requested window command. |
+| `YOIN-E203` | The client already has 64 pending actions and did not send another one. |
+| `YOIN-E204` | The initial state response did not contain a list. |
+| `YOIN-E205` | Stored notification history contains invalid data. |
+| `YOIN-E206` | The running application could not open its local command socket. |
 
 ## Deprecated
 
@@ -57,3 +74,5 @@
 | `YOIN-E123` | The GitHub release response body could not be read. |
 | `YOIN-E124` | The GitHub release list or local application version had an invalid format. |
 | `YOIN-E061` | Deprecated. General update-check failure. |
+| `YOIN-E032` | Connection failed. |
+| `YOIN-E033` | The action failed. |

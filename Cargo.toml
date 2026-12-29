@@ -9,6 +9,10 @@ license = "GPL-3.0-or-later"
 description = "KDE tray buttons for Home Assistant"
 publish = false
 
+[features]
+# Ordinary local builds use an isolated development profile.
+stable = []
+
 [dependencies]
 futures-util = "0.3"
 ksni = "0.3"

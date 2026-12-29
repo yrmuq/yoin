@@ -22,7 +22,7 @@ pub async fn announce(
         return false;
     };
     let mut hints: HashMap<&str, Value> = HashMap::from([
-        ("desktop-entry", Value::from("io.github.yrmuq.yoin")),
+        ("desktop-entry", Value::from(crate::channel::ID)),
         ("urgency", Value::U8(1)),
     ]);
     if !image.is_empty() {
@@ -36,7 +36,7 @@ pub async fn announce(
         Some("org.freedesktop.Notifications"),
         "Notify",
         &(
-            "yoin",
+            crate::channel::NAME,
             0u32,
             icon.as_str(),
             title,
@@ -50,7 +50,18 @@ pub async fn announce(
     .is_ok()
 }
 
-pub async fn fetch_image(base: &str, token: &str, raw: &str) -> Option<String> {
+const MAX_BYTES: usize = 8 * 1024 * 1024;
+static DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+pub struct TempImage(pub String);
+impl Drop for TempImage {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+pub async fn fetch_image(base: &str, token: &str, raw: &str) -> Option<TempImage> {
+    let _slot = DOWNLOADS.try_acquire().ok()?;
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
@@ -59,25 +70,37 @@ pub async fn fetch_image(base: &str, token: &str, raw: &str) -> Option<String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
         .use_rustls_tls()
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .ok()?;
     let mut request = client.get(&url);
-    if same_host(base, &url) && !token.is_empty() {
+    if crate::ha::same_server(base, &url) && !token.is_empty() {
         request = request.bearer_auth(token);
     }
-    let response = request.send().await.ok()?;
+    let mut response = request.send().await.ok()?;
     if !response.status().is_success() {
         return None;
     }
-    if response.content_length().unwrap_or(0) > 8 * 1024 * 1024 {
+    if response.content_length().unwrap_or(0) > MAX_BYTES as u64 {
         return None;
     }
-    let bytes = response.bytes().await.ok()?;
-    if bytes.len() < 32 || bytes.len() > 8 * 1024 * 1024 {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        append_chunk(&mut bytes, &chunk)?;
+    }
+    if bytes.len() < 32 {
         return None;
     }
     let ext = sniff(&bytes)?;
-    store_shot(&bytes, ext)
+    store_shot(&shot_dir(), &bytes, ext)
+}
+
+fn append_chunk(bytes: &mut Vec<u8>, chunk: &[u8]) -> Option<()> {
+    if chunk.len() > MAX_BYTES.saturating_sub(bytes.len()) {
+        return None;
+    }
+    bytes.extend_from_slice(chunk);
+    Some(())
 }
 
 fn resolve_url(base: &str, raw: &str) -> Option<String> {
@@ -93,12 +116,6 @@ fn resolve_url(base: &str, raw: &str) -> Option<String> {
     None
 }
 
-fn same_host(base: &str, url: &str) -> bool {
-    match (reqwest::Url::parse(base), reqwest::Url::parse(url)) {
-        (Ok(base), Ok(url)) => base.origin() == url.origin(),
-        _ => false,
-    }
-}
 fn sniff(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         return Some("jpg");
@@ -119,49 +136,22 @@ pub fn shot_dir() -> PathBuf {
     let cache = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::config::home().join(".cache"));
-    cache.join("yoin").join("shots")
+    cache.join(crate::channel::SLUG).join("shots")
 }
 
-fn store_shot(bytes: &[u8], ext: &str) -> Option<String> {
-    let dir = shot_dir();
-    fs::create_dir_all(&dir).ok()?;
+fn store_shot(dir: &Path, bytes: &[u8], ext: &str) -> Option<TempImage> {
+    crate::notices::private_dir(dir).ok()?;
     let id = uuid::Uuid::new_v4().simple();
     let dest = dir.join(format!("shot-{id}.{ext}"));
-    let tmp = dest.with_extension(format!("{ext}.tmp"));
-    {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o644)
-            .open(&tmp)
-            .ok()?;
-        file.write_all(bytes).ok()?;
-    }
-    fs::rename(&tmp, &dest).ok()?;
-    trim_shots(&dir);
-    Some(dest.display().to_string())
-}
-
-fn trim_shots(dir: &Path) {
-    let mut files: Vec<_> = fs::read_dir(dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| item.ok())
-        .filter(|item| item.path().is_file())
-        .filter_map(|item| {
-            let modified = item.metadata().ok().and_then(|meta| meta.modified().ok())?;
-            Some((modified, item.path()))
-        })
-        .collect();
-    if files.len() <= 12 {
-        return;
-    }
-    files.sort_by_key(|(modified, _)| *modified);
-    for (_, path) in files.into_iter().rev().skip(12) {
-        let _ = fs::remove_file(path);
-    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&dest)
+        .ok()?;
+    let photo = TempImage(dest.to_str()?.to_owned());
+    file.write_all(bytes).ok()?;
+    Some(photo)
 }
 
 fn published_icon(icon_path: &str) -> String {
@@ -172,24 +162,23 @@ fn published_icon(icon_path: &str) -> String {
     let cache = std::env::var_os("XDG_CACHE_HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| crate::config::home().join(".cache"));
-    let dest = cache.join("yoin").join("notify.png");
+    let dest = cache.join(crate::channel::SLUG).join("notify.png");
     if let Some(parent) = dest.parent() {
         let _ = fs::create_dir_all(parent);
     }
     let copy = || -> std::io::Result<()> {
         let bytes = fs::read(source)?;
-        let tmp = dest.with_extension("png.tmp");
-        {
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o644)
-                .open(&tmp)?;
-            file.write_all(&bytes)?;
+        let tmp = dest.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        let result = file.write_all(&bytes).and_then(|_| fs::rename(&tmp, &dest));
+        if result.is_err() {
+            let _ = fs::remove_file(tmp);
         }
-        fs::rename(tmp, &dest)?;
-        Ok(())
+        result
     };
     if dest.is_file() {
         let newer = fs::metadata(source)
@@ -213,16 +202,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn chunked_downloads_stop_before_crossing_the_memory_limit() {
+        let mut bytes = vec![0; MAX_BYTES - 1];
+        assert!(append_chunk(&mut bytes, &[0, 0]).is_none());
+        assert_eq!(bytes.len(), MAX_BYTES - 1);
+        assert!(append_chunk(&mut bytes, &[0]).is_some());
+        assert!(append_chunk(&mut bytes, &[0]).is_none());
+    }
+
+    #[test]
+    fn temporary_picture_is_private_and_removed_on_cancel() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let pic = store_shot(&dir, b"photo", "png").unwrap();
+        let path = pic.0.clone();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        drop(pic);
+        assert!(!Path::new(&path).exists());
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn image_url_stays_on_the_home_assistant_host() {
         assert_eq!(
             resolve_url("http://ha.local:8123/", "/api/camera_proxy/camera.a").as_deref(),
             Some("http://ha.local:8123/api/camera_proxy/camera.a")
         );
-        assert!(same_host(
+        assert!(crate::ha::same_server(
             "http://ha.local:8123",
             "http://ha.local:8123/api/x"
         ));
-        assert!(!same_host(
+        assert!(!crate::ha::same_server(
             "http://ha.local:8123",
             "https://cdn.example/a.jpg"
         ));

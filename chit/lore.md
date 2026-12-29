@@ -4,6 +4,8 @@
 
 ## Required Behavior
 
+- Only stable packages enable the `stable` feature. Keep local builds isolated so they never read or replace a stable profile.
+
 - Compare development builds against their stable base so the same stable version never appears as an update.
 
 - Default to tray animations and manual update checks. Preserve explicitly saved values.
@@ -15,6 +17,12 @@
 - Keep the Home Assistant button at the top left of the tray panel. Show connection status on hover and open Settings if no address is set. Use fills, never accent borders, for active tray controls.
 - On compatible Plasma Wayland, only Settings may create a taskbar window. A native fallback window is acceptable on X11 and Wayland without layer-shell. Leave user KWin rules untouched.
 - A Home Assistant notification is missed when Yoin is stopped because mobile_app uses a live local push channel. Keep the connection alive when all windows are closed.
+- Request the token again when the origin changes so a hidden token is never silently sent to a different server.
+- Block ambiguous lock and alarm actions to avoid acting on a stale or unsafe state.
+- Subscribe before requesting the initial device list so changes during startup cannot be missed.
+- Leave the history and its storage limit untouched on appearance reset to avoid data loss.
+- Keep unreadable history read-only until recovery or explicit deletion. Remove pictures only once the shortened history is saved.
+- Respect KDE autostart opt-outs and keep each package in control of its own entry.
 - Probe the saved Home Assistant session when Settings opens or the circular arrow is pressed. Only Save & Connect may apply unsaved edits.
 - Keep the connection banner stationary during manual checks. Show one clockwise turn over one second even for fast replies, and wait for an actual response before reporting success.
 - Do not replay actions after a reconnect. Only dispatch presses from the current ready session.

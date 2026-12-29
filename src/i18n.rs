@@ -104,7 +104,9 @@ impl Catalog {
             self.trf(number, args)
         };
         match number {
-            19 | 20 | 23 | 24 | 27..=33 | 110..=125 => format!("[YOIN-E{number:03}] {text}"),
+            19 | 20 | 23 | 24 | 27..=33 | 110..=125 | 188..=206 => {
+                format!("[YOIN-E{number:03}] {text}")
+            }
             _ => text,
         }
     }
@@ -169,12 +171,16 @@ pub fn match_language(folder: &Path, ui_languages: &[String]) -> String {
 }
 
 pub fn system_languages() -> Vec<String> {
-    let raw = std::env::var("LANGUAGE")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .or_else(|| std::env::var("LC_ALL").ok())
-        .or_else(|| std::env::var("LC_MESSAGES").ok())
-        .or_else(|| std::env::var("LANG").ok())
+    locale(
+        ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
+            .into_iter()
+            .filter_map(|name| std::env::var(name).ok()),
+    )
+}
+
+fn locale(mut vars: impl Iterator<Item = String>) -> Vec<String> {
+    let raw = vars
+        .find(|value| !value.trim().is_empty())
         .unwrap_or_default();
     raw.split(':')
         .filter(|s| !s.is_empty())
@@ -268,9 +274,6 @@ pub fn language_dir() -> PathBuf {
             return PathBuf::from(env);
         }
     }
-    if Path::new("languages").is_dir() {
-        return PathBuf::from("languages");
-    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let share = dir.join("../share/yoin/languages");
@@ -283,7 +286,7 @@ pub fn language_dir() -> PathBuf {
             }
         }
     }
-    PathBuf::from("languages")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("languages")
 }
 
 #[cfg(test)]
@@ -314,6 +317,20 @@ mod tests {
         std::os::unix::fs::symlink(dir().join("Russian.ini"), folder.join("Outside.ini")).unwrap();
         assert!(safe_file(&folder, "Outside").is_none());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn empty_locale_overrides_do_not_hide_system_language() {
+        for skip in 0..4 {
+            let input = (0..4).map(|i| {
+                if i < skip {
+                    String::new()
+                } else {
+                    "ru_RU.UTF-8".into()
+                }
+            });
+            assert_eq!(match_language(&dir(), &locale(input)), "Russian");
+        }
     }
 
     #[test]

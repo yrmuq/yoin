@@ -1,0 +1,25 @@
+{
+  "config": {
+    "autostart": false,
+    "tray_animations": false,
+    "lock_window_size": false,
+    "settings_height": 667,
+    "notifications": true,
+    "buttons": [
+      "light.test"
+    ],
+    "device_name": "Test PC",
+    "device_id": "fixture-pc",
+    "webhook_id": "offline",
+    "notice_limit": 3
+  },
+  "filename": "notices.json",
+  "state": [
+    {
+      "message": "Offline test",
+      "at": 1760000000,
+      "title": "Home Assistant",
+      "image": ""
+    }
+  ]
+}

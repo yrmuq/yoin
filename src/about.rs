@@ -8,9 +8,8 @@ pub struct Part {
 }
 
 pub fn parts() -> Vec<Part> {
-    include_str!("../README.md")
+    include_str!("components.md")
         .lines()
-        .skip_while(|line| *line != "## License & Attribution")
         .filter_map(|line| {
             let cells: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
             if cells.len() != 4 {
@@ -29,24 +28,21 @@ pub fn parts() -> Vec<Part> {
 
 #[derive(Default)]
 pub struct LogoTaps {
-    count: u8,
-    last: Option<Instant>,
+    times: std::collections::VecDeque<Instant>,
 }
 
 impl LogoTaps {
     pub fn push(&mut self, now: Instant) -> bool {
-        if self
-            .last
-            .is_some_and(|last| now.saturating_duration_since(last) > Duration::from_secs(2))
+        while self
+            .times
+            .front()
+            .is_some_and(|t| now.saturating_duration_since(*t) > Duration::from_secs(2))
         {
-            self.count = 0;
+            self.times.pop_front();
         }
-        if self.count == 0 {
-            self.last = Some(now);
-        }
-        self.count += 1;
-        if self.count == 5 {
-            *self = Self::default();
+        self.times.push_back(now);
+        if self.times.len() == 5 {
+            self.times.clear();
             return true;
         }
         false
@@ -58,11 +54,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn table_uses_readme_links() {
+    fn attribution_matches_the_documentation() {
+        let readme = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md"),
+        )
+        .unwrap();
+        for row in include_str!("components.md").lines() {
+            assert!(readme.lines().any(|line| line == row));
+        }
         let rows = parts();
         assert!(rows.iter().any(|r| r.name == "iced_exwlshell"));
         assert!(rows.iter().any(|r| r.name == "Breeze icons"));
         assert!(rows.iter().all(|r| r.url.starts_with("https://")));
+    }
+
+    #[test]
+    fn five_taps_after_one_early_tap_still_count() {
+        let mut taps = LogoTaps::default();
+        let now = Instant::now();
+        for ms in [0, 1500, 1650, 1800, 2150, 2250] {
+            assert_eq!(taps.push(now + Duration::from_millis(ms)), ms == 2250);
+        }
     }
 
     #[test]

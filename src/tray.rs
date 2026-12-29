@@ -9,10 +9,10 @@ pub struct Tray {
 
 impl ksni::Tray for Tray {
     fn id(&self) -> String {
-        "yoin".into()
+        crate::channel::SLUG.into()
     }
     fn title(&self) -> String {
-        "yoin".into()
+        crate::channel::NAME.into()
     }
     fn category(&self) -> ksni::Category {
         ksni::Category::ApplicationStatus
@@ -22,7 +22,7 @@ impl ksni::Tray for Tray {
     }
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {
-            title: "yoin".into(),
+            title: crate::channel::NAME.into(),
             description: self.summary.clone(),
             ..Default::default()
         }

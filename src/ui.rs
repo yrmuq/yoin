@@ -145,6 +145,17 @@ fn frame(bg: Rgb, line: Rgb) -> container::Style {
 }
 
 impl Panel {
+    pub fn action_message(&self) -> Option<String> {
+        let (id, code, detail) = self.action_error.as_ref()?;
+        let name = self.entities.get(id).map(|e| e.name.as_str()).unwrap_or(id);
+        let err = if detail.is_empty() {
+            self.catalog.status(*code, &[])
+        } else {
+            self.catalog.status(*code, &[detail])
+        };
+        Some(format!("{name} · {err}"))
+    }
+
     fn bold(&self) -> Font {
         Font {
             weight: iced::font::Weight::Bold,
@@ -486,6 +497,11 @@ impl Panel {
 
     fn button_icon(&self, entity: &str, choice: &str, size: f32, ink: Rgb) -> El<'static> {
         let known = self.entities.get(entity);
+        if !entity.is_empty() && !known.is_some_and(|e| e.ready(&self.entities)) {
+            return container(text("!").font(self.bold()).color(color(ink)))
+                .center(size)
+                .into();
+        }
         let kind = if choice.is_empty() {
             ha::entity_kind(entity, known)
         } else {
@@ -507,7 +523,13 @@ impl Panel {
         let cfg = &self.config;
         let entity = &cfg.buttons[index];
         let known = self.entities.get(entity);
-        let enabled = entity.is_empty() || (self.connection == 22 && known.is_some());
+        let enabled = entity.is_empty()
+            || (self.connection == 22 && known.is_some_and(|e| e.ready(&self.entities)));
+        let failure = self
+            .action_error
+            .as_ref()
+            .filter(|(id, _, _)| id == entity)
+            .and_then(|_| self.action_message());
         let active = enabled && ha::button_on(known);
         let p = &self.palette;
         let ink = if !enabled {
@@ -525,6 +547,11 @@ impl Panel {
             &self.catalog.tr(12),
             tiles,
         );
+        let label = if failure.is_some() {
+            format!("! {label}")
+        } else {
+            label
+        };
         let size = config::button_icon_edge(cfg);
         let icon = self.button_icon(entity, &cfg.icons[index], size, ink);
         let body: El = if tiles {
@@ -566,7 +593,9 @@ impl Panel {
                     ButtonKind::Control,
                 )
             });
-        let hint = if !enabled && self.connection != 22 {
+        let hint = if let Some(error) = failure {
+            error
+        } else if !enabled && self.connection != 22 {
             self.catalog.status(self.connection, &[])
         } else {
             ha::button_label(entity, known, &self.catalog.tr(12))
@@ -577,10 +606,55 @@ impl Panel {
     }
 }
 
+fn resizable(id: Id, content: El<'_>) -> El<'_> {
+    use iced::mouse::Interaction::*;
+    use window::Direction::*;
+    let edge = |dir, width: Length, height: Length| {
+        let cursor = match dir {
+            North | South => ResizingVertically,
+            West | East => ResizingHorizontally,
+            NorthWest | SouthEast => ResizingDiagonallyDown,
+            NorthEast | SouthWest => ResizingDiagonallyUp,
+        };
+        mouse_area(space().width(width).height(height))
+            .interaction(cursor)
+            .on_press(M::Resize(id, dir))
+    };
+    let grip = Length::Fixed(6.);
+    let strip = |left, middle, right| {
+        row![
+            edge(left, grip, grip),
+            edge(middle, Fill, grip),
+            edge(right, grip, grip)
+        ]
+    };
+    stack![
+        content,
+        column![
+            strip(NorthWest, North, NorthEast),
+            row![
+                edge(West, grip, Fill),
+                space().width(Fill).height(Fill),
+                edge(East, grip, Fill)
+            ]
+            .height(Fill),
+            strip(SouthWest, South, SouthEast)
+        ]
+        .width(Fill)
+        .height(Fill)
+    ]
+    .into()
+}
+
 impl App {
     pub fn view(&self, id: Id) -> El<'_> {
         if self.settings == Some(id) {
-            self.settings_view()
+            let content = self.settings_view();
+            if self.ui.config.lock_window_size {
+                content
+            } else {
+                resizable(id, content)
+            }
         } else if let Some(layout) = self.ui.layout.filter(|_| self.ui.panel == Some(id)) {
             self.ui.panel_view(layout, self.backend)
         } else {
@@ -633,6 +707,9 @@ impl App {
         let mut base = column![tabs, content].spacing(12).padding(12).height(Fill);
         if !self.error.is_empty() {
             base = base.push(text(&self.error));
+        }
+        if let Some(reason) = self.ui.action_message() {
+            base = base.push(text(reason));
         }
         if self.tab == 1 {
             base = base.push(self.ui.action("Reset", Some(M::ResetAppearance)));
@@ -785,6 +862,7 @@ impl App {
                     .on_toggle(M::Notifications)
             ),
             self.number("Recent notifications", Number::History, c.notice_limit),
+            text(self.ui.catalog.tr(207)).size(12),
         ]
         .spacing(8)
         .padding([2, 10]);
@@ -968,7 +1046,13 @@ impl App {
         .into()
     }
     fn dialog_view(&self, _dialog: Dialog) -> El<'_> {
-        let mut ids: Vec<_> = self.ui.entities.keys().cloned().collect();
+        let mut ids: Vec<_> = self
+            .ui
+            .entities
+            .values()
+            .filter(|e| e.supported(&self.ui.entities))
+            .map(|e| e.entity_id.clone())
+            .collect();
         if !self.edit_entity.is_empty() && !ids.contains(&self.edit_entity) {
             ids.push(self.edit_entity.clone());
         }
@@ -1038,13 +1122,13 @@ impl App {
         let width = cfg.settings_width as f32 - 24. - 2. * padding;
         let narrow = width < 470.;
         let logo = svg(svg::Handle::from_memory(
-            include_bytes!("../assets/icon.svg").as_slice(),
+            include_bytes!("assets/icon.svg").as_slice(),
         ))
         .width(cfg.logo_size as f32)
         .height(cfg.logo_size as f32);
         let branding = column![
             mouse_area(logo).on_press(M::LogoTapped),
-            text("yoin").font(self.ui.bold()).size(16)
+            text(crate::channel::NAME).font(self.ui.bold()).size(16)
         ]
         .align_x(Center)
         .spacing(8)
